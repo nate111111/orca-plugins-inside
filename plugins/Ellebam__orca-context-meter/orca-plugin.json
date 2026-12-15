@@ -1,0 +1,78 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "context-meter",
+  "name": "Context Meter",
+  "version": "0.2.0",
+  "description": "How full each coding agent's context is: every live Claude Code, Codex, Hermes and Antigravity agent in Orca's sidebar, on this machine and your paired Orcas, fullest first, with its compactions. Hermes sizes are estimated from the conversation. No setup.",
+  "license": "MIT",
+  "author": {
+    "name": "Ellebam",
+    "url": "https://github.com/Ellebam"
+  },
+  "repository": "https://github.com/Ellebam/orca-context-meter",
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Context Meter panel and status bar showing nine agents across Claude Code, Codex, Hermes, and Antigravity, fullest context first."
+  },
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "context-meter",
+        "title": "Context Meter",
+        "icon": "gauge",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "toggle-sidebar",
+        "title": "Context Meter: Show or hide the right sidebar",
+        "action": "sidebar.right.toggle"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "agent-1",
+        "text": "Fullest agent",
+        "icon": "gauge",
+        "tooltip": "Context Meter: fullest agent",
+        "command": "toggle-sidebar"
+      },
+      {
+        "id": "agent-2",
+        "icon": "gauge",
+        "tooltip": "Context Meter: second fullest agent",
+        "command": "toggle-sidebar",
+        "text": "Second fullest agent"
+      },
+      {
+        "id": "agent-3",
+        "icon": "gauge",
+        "tooltip": "Context Meter: third fullest agent",
+        "command": "toggle-sidebar",
+        "text": "Third fullest agent"
+      }
+    ],
+    "settings": [
+      {
+        "key": "language",
+        "title": "Panel language",
+        "description": "The language of the panel and the status bar. English when unset or unknown.",
+        "type": "string",
+        "default": "en",
+        "enum": ["en", "de", "it", "fr", "es", "pt", "nl", "zh", "ar"],
+        "enumLabels": ["English", "German", "Italian", "French", "Spanish", "Portuguese (Brazil)", "Dutch", "Chinese (Simplified)", "Arabic"]
+      }
+    ]
+  },
+  "capabilities": [{ "kind": "settings:own" }]
+}

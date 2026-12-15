@@ -1,0 +1,172 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "decision-gate",
+  "name": "Decision Gate",
+  "version": "0.1.0",
+  "description": "Structured human-in-the-loop decision cards for Orca coding agents via built-in MCP Server: review options, inspect linked docs, approve with keyboard shortcuts, and archive decisions.",
+  "author": {
+    "name": "tt",
+    "url": "https://github.com/Tsdsj"
+  },
+  "repository": "https://github.com/Tsdsj/orca-decision-gate",
+  "homepage": "https://github.com/Tsdsj/orca-decision-gate",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Decision Gate for Orca showing built-in MCP setup and live multi-worktree agent decision cards"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshots/01-decision-gate-overview.png",
+      "alt": "Decision Gate sidebar panel showing live waiting agent status, linked Markdown files, recommended and risk badges, pros and cons, and multi-worktree grouping",
+      "caption": "Structured decision cards across parallel worktrees with live waiting indicators and keyboard approval",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshots/02-mcp-setup-and-cards.png",
+      "alt": "Decision Gate empty-state rule snippet onboarding next to live pending decision cards",
+      "caption": "Zero-dependency built-in Streamable HTTP MCP server with one-click CLAUDE.md and AGENTS.md setup",
+      "theme": "dark"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "gate",
+        "title": "Decision Gate",
+        "icon": {
+          "path": "M12 20V11M12 11L6 5M12 11L18 5M6 10V5H11M18 10V5H13M4 20H20",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "src/panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "pending-decisions",
+        "text": "Gate: 0",
+        "icon": "flag",
+        "tone": "neutral",
+        "tooltip": "Decision Gate — click to toggle the right sidebar",
+        "command": "decisionGate.openPanel"
+      }
+    ],
+    "commands": [
+      {
+        "id": "decisionGate.openPanel",
+        "title": "Decision Gate: Toggle Panel",
+        "action": "sidebar.right.toggle"
+      },
+      {
+        "id": "decisionGate.showPromptGuide",
+        "title": "Decision Gate: Show Agent Prompt Snippet"
+      },
+      {
+        "id": "decisionGate.exportAdr",
+        "title": "Decision Gate: Export Decisions to Workspace ADR"
+      },
+      {
+        "id": "decisionGate.clearArchived",
+        "title": "Decision Gate: Clear Archived Decisions"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      },
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "defaultWaitSeconds",
+        "title": "Default wait window (seconds)",
+        "description": "How long ask_decision / wait_decision waits before returning a pending continuation token (helps avoid MCP client timeouts).",
+        "type": "integer",
+        "default": 55,
+        "minimum": 5,
+        "maximum": 300
+      },
+      {
+        "key": "maxWaitSeconds",
+        "title": "Maximum wait window (seconds)",
+        "description": "Upper limit allowed when an agent passes a custom waitSeconds argument.",
+        "type": "integer",
+        "default": 180,
+        "minimum": 10,
+        "maximum": 600
+      },
+      {
+        "key": "notifyOnDecision",
+        "title": "Desktop notifications",
+        "description": "Show a desktop notification whenever an agent pushes a new decision card.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "autoExportAdrPath",
+        "title": "Auto-export ADR path (relative to workspace)",
+        "description": "Optional workspace-relative Markdown path (e.g. .orca/decisions.md) to automatically append decided records. Leave empty to disable.",
+        "type": "string",
+        "default": "",
+        "placeholder": ".orca/decisions.md",
+        "maxLength": 240
+      },
+      {
+        "key": "mcpPort",
+        "title": "Local MCP HTTP port",
+        "description": "Loopback port for the built-in Streamable HTTP MCP server (127.0.0.1). Keep 47831 to match Orca's built-in decision-gate MCP manifest URL.",
+        "type": "integer",
+        "default": 47831,
+        "minimum": 1024,
+        "maximum": 65535
+      },
+      {
+        "key": "maxHistoryItems",
+        "title": "Archived history limit",
+        "description": "Maximum number of decided or dismissed records retained in plugin storage.",
+        "type": "integer",
+        "default": 100,
+        "minimum": 10,
+        "maximum": 500
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "decision-gate",
+        "url": "http://127.0.0.1:47831/mcp"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    }
+  ]
+}

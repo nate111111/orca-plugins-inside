@@ -1,0 +1,852 @@
+[
+  {
+    "name": "Decision Gate",
+    "use": "Human review",
+    "repo": "https://github.com/Tsdsj/orca-decision-gate",
+    "commit": "410255dfb1e0fd0932d8185e54c59d4579b19a1a",
+    "commit_date": "2026-12-06",
+    "folder": "plugins/Tsdsj__orca-decision-gate",
+    "id": "decision-gate",
+    "version": "0.1.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.276",
+    "capabilities": [
+      "storage:own",
+      "settings:own",
+      "notifications:show",
+      "workspace:read",
+      "workspace:write",
+      "agent:read"
+    ],
+    "contributes": [
+      "commands",
+      "events",
+      "mcpServers",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Structured human-in-the-loop decision cards for Orca coding agents via built-in MCP Server: review options, inspect linked docs, approve with keyboard shortcuts, and archive decisions.",
+    "what_it_does_for_us": "Agents raise decision cards for a person, through MCP",
+    "code_check": "MCP server bound to 127.0.0.1 only (src/mcp/server.ts)"
+  },
+  {
+    "name": "Decision Queue",
+    "use": "Human review",
+    "repo": "https://github.com/pghoya2956/decision-queue",
+    "commit": "4dce55d05fd51097df0884dc25165b17a7ff0170",
+    "commit_date": "2026-12-11",
+    "folder": "plugins/pghoya2956__decision-queue",
+    "id": "decision-queue",
+    "version": "0.5.1",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "workspace:read",
+      "settings:own",
+      "notifications:show",
+      "storage:own"
+    ],
+    "contributes": [
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Shows the human decisions an agent hub has queued, one card at a time in the sidebar, and submits your choice straight to the queue tool. The panel of the decision-queue skill for Claude Code and Codex.",
+    "what_it_does_for_us": "Queued human decisions, one card at a time",
+    "code_check": "No network code"
+  },
+  {
+    "name": "Agent Inbox",
+    "use": "Human review",
+    "repo": "https://github.com/anthony-fp/orca-agent-inbox",
+    "commit": "edccc3e927c6bc1addace49a7c61107978311299",
+    "commit_date": "2026-11-19",
+    "folder": "plugins/anthony-fp__orca-agent-inbox",
+    "id": "agent-inbox",
+    "version": "0.4.7",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "agent:read",
+      "terminal:send",
+      "storage:own",
+      "workspace:read",
+      "workspace:write"
+    ],
+    "contributes": [
+      "events",
+      "hooks",
+      "panels"
+    ],
+    "license": "see LICENSE file",
+    "license_file": true,
+    "description": "Adds an Agent Inbox tab to the right sidebar. It gives a high-level view of the workspace plan, the questions waiting on your decision, and the bugs your agent finds as it reads your code. It also lists the follow-up tasks you must do yourself, so you don't lose track of them. Works with Claude Code and Codex.",
+    "what_it_does_for_us": "What agents wait on you for",
+    "code_check": "Local Unix socket only (src/socket.ts)"
+  },
+  {
+    "name": "Needs You Inbox",
+    "use": "Human review",
+    "repo": "https://github.com/zhucl1006/orca-needs-you-inbox",
+    "commit": "08fd76ae0666722bb0a4059dddf753fdd74eab33",
+    "commit_date": "2026-12-14",
+    "folder": "plugins/zhucl1006__orca-needs-you-inbox",
+    "id": "needs-you-inbox",
+    "version": "0.4.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "storage:own",
+      "settings:own",
+      "notifications:show"
+    ],
+    "contributes": [
+      "commands",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": false,
+    "description": "跨 Bot 协同指挥塔与统一审批收件箱：同屏掌控「待拍板 · 正在执行 · 已完成」三区态势，带 Bot 头图的完整串行派单接力链、点击节点就地查看交付详情与 Worker 现场，支持分区折叠、顶栏秒级调频与一键安全批复。",
+    "what_it_does_for_us": "One approval inbox across bots",
+    "code_check": "No network code; UI in Chinese"
+  },
+  {
+    "name": "Gate Inbox",
+    "use": "Human review",
+    "repo": "https://github.com/unitea1992/orca-extensions",
+    "commit": "fd17d216b175b19ebc6e86dd584c7df48f66f36c",
+    "commit_date": "2026-12-05",
+    "folder": "plugins/unitea1992__orca-extensions/plugins/gate-inbox",
+    "id": "gate-inbox",
+    "version": "0.2.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "settings:own",
+      "storage:own",
+      "notifications:show"
+    ],
+    "contributes": [
+      "commands",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Orca の決定ゲート（確認待ち）を右サイドバーに積み、番号＋一言の回答行をまとめてコピーできるようにする。件数をステータスバーに出し、新着を通知する。",
+    "what_it_does_for_us": "Stacks pending confirmations",
+    "code_check": "No network code; UI in Japanese"
+  },
+  {
+    "name": "Agent Relay",
+    "use": "Human review",
+    "repo": "https://github.com/CarlosManuelDiaz/agent-relay",
+    "commit": "bee54a399c277e44aa4996db1d3ae44c8d417c28",
+    "commit_date": "2026-11-15",
+    "folder": "plugins/CarlosManuelDiaz__agent-relay",
+    "id": "agent-relay",
+    "version": "0.1.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "storage:own",
+      "settings:own",
+      "workspace:read",
+      "workspace:write",
+      "agent:read",
+      "agent:launch",
+      "terminal:read",
+      "notifications:show"
+    ],
+    "contributes": [
+      "commands",
+      "customEditors",
+      "events",
+      "hooks",
+      "newFiles",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Clean sequential handoff loop for coding agents using Git and short .relay.md contracts: Plan with edge cases, Implement in a clean session, Read-Only Review with Scope Drift detection and structured counterexamples, optional Auto-Review on Done, capped 1-click Fix, and Human Gate with Commit Handoff.",
+    "what_it_does_for_us": "Read-only review step with a human gate",
+    "code_check": "No network code"
+  },
+  {
+    "name": "Commit Review",
+    "use": "Human review",
+    "repo": "https://github.com/Craig-Franklin/orca-commit-review",
+    "commit": "454bcfff8fc8f2eaea258016cc1eea20277a2352",
+    "commit_date": "2026-10-08",
+    "folder": "plugins/Craig-Franklin__orca-commit-review",
+    "id": "commit-review",
+    "version": "0.3.0-preview.3",
+    "execution": null,
+    "min_orca": ">=1.4.220",
+    "capabilities": [
+      "storage"
+    ],
+    "contributes": [
+      "commands"
+    ],
+    "license": "see LICENSE file",
+    "license_file": true,
+    "description": "Review agent changes one commit at a time, track reviewed files, and send file or line comments to Orca terminal agents.",
+    "what_it_does_for_us": "Review agent changes per commit; comments go back to the agent",
+    "code_check": "Local web server on 127.0.0.1 (server); needs Git for Windows on PATH"
+  },
+  {
+    "name": "Turn Diff Review",
+    "use": "Human review",
+    "repo": "https://github.com/kbjcx/turn-diff-review",
+    "commit": "c851594a2700644a88f8e3d6b5bc2699c4a743f1",
+    "commit_date": "2026-12-13",
+    "folder": "plugins/kbjcx__turn-diff-review",
+    "id": "turn-diff-review",
+    "version": "0.1.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.291",
+    "capabilities": [
+      "workspace:read",
+      "workspace:write",
+      "agent:read",
+      "terminal:send",
+      "storage:own",
+      "settings:own",
+      "notifications:show",
+      "history:read"
+    ],
+    "contributes": [
+      "commands",
+      "customEditors",
+      "events",
+      "hooks",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Inspect per-turn AI conversation diffs, add line/file/turn review annotations with suggested edits, send structured feedback to agents, and archive sessions with instant disk cleanup.",
+    "what_it_does_for_us": "Per-turn diffs with review notes sent to the agent",
+    "code_check": "No network code"
+  },
+  {
+    "name": "Claude Trajectory",
+    "use": "Tracing",
+    "repo": "https://github.com/chrisluo5311/orca-claude-trajectory",
+    "commit": "cd401b90ed7cf123b7f8682c842445496827ade5",
+    "commit_date": "2026-11-14",
+    "folder": "plugins/chrisluo5311__orca-claude-trajectory",
+    "id": "claude-trajectory",
+    "version": "1.0.1",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "workspace:read",
+      "agent:read"
+    ],
+    "contributes": [
+      "panels"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "What a Claude Code session did, request by request: prompts, model requests, tool calls and subagents, with tokens and timing, in Orca's light and dark themes. Reads transcripts locally, read-only.",
+    "what_it_does_for_us": "What a Claude Code session did, request by request",
+    "code_check": "No network code; read-only"
+  },
+  {
+    "name": "Observability",
+    "use": "Tracing",
+    "repo": "https://github.com/caocuong2404/orca-observability",
+    "commit": "212160a87c0320a6f4e3d530039c63736a8d33c9",
+    "commit_date": "2026-11-13",
+    "folder": "plugins/caocuong2404__orca-observability",
+    "id": "observability",
+    "version": "0.1.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "workspace:read",
+      "terminal:read",
+      "agent:read",
+      "storage:own",
+      "settings:own"
+    ],
+    "contributes": [
+      "commands",
+      "events",
+      "hooks",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": false,
+    "description": "An audit trail for Orca: terminal output, text sent to terminals, agent prompts and tool calls, and workspace and agent events, streamed into a sidebar feed.",
+    "what_it_does_for_us": "Audit trail of prompts, tool calls and terminal output",
+    "code_check": "No network code"
+  },
+  {
+    "name": "Threadbrief",
+    "use": "Tracing",
+    "repo": "https://github.com/naqswell/orca-threadbrief",
+    "commit": "9ee9e9b1673ccb0f9799bfcb46843bedcc73372c",
+    "commit_date": "2026-11-22",
+    "folder": "plugins/naqswell__orca-threadbrief",
+    "id": "session-summary",
+    "version": "0.3.6",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.268",
+    "capabilities": [
+      "workspace:read",
+      "agent:read",
+      "agent:launch",
+      "settings:own",
+      "storage:own",
+      "workspace:write",
+      "terminal:send"
+    ],
+    "contributes": [
+      "events",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Keep a running report for each agent session: goal, result, confirmation and next step. Update at a milestone, not on every message.",
+    "what_it_does_for_us": "Report per session: goal, result, confirmation, next step",
+    "code_check": "Opens links in a browser only"
+  },
+  {
+    "name": "Pitwall",
+    "use": "Tracing",
+    "repo": "https://github.com/sonthh/orca-pitwall",
+    "commit": "7149f643e0e4d92ce5af1e80b06ed332f30cdf69",
+    "commit_date": "2026-11-23",
+    "folder": "plugins/sonthh__orca-pitwall",
+    "id": "pitwall",
+    "version": "0.3.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.259",
+    "capabilities": [
+      "agent:read",
+      "workspace:read",
+      "storage:own",
+      "settings:own",
+      "workspace:write"
+    ],
+    "contributes": [
+      "commands",
+      "events",
+      "hooks",
+      "keybindings",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "A live pit wall for your coding agents: context, cost, subagents and every tool call, in Orca's right sidebar. Read-only, local, no network.",
+    "what_it_does_for_us": "Live context, cost, subagents and tool calls",
+    "code_check": "Opens links in a browser only"
+  },
+  {
+    "name": "Obsidian Chat Export",
+    "use": "Tracing",
+    "repo": "https://github.com/gri-i/orca-obsidian-chat-export",
+    "commit": "1b915d6899e7050c9a97df91ec1b2527cceafa4f",
+    "commit_date": "2026-12-06",
+    "folder": "plugins/gri-i__orca-obsidian-chat-export",
+    "id": "obsidian-chat-export",
+    "version": "0.3.2",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.259",
+    "capabilities": [
+      "workspace:read",
+      "agent:read",
+      "history:read",
+      "storage:own",
+      "settings:own",
+      "notifications:show"
+    ],
+    "contributes": [
+      "commands",
+      "events",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Exports Orca and coding agent chats (Antigravity, Codex, OpenCode, Claude Code) to Markdown notes in your Obsidian vault, grouped by project.",
+    "what_it_does_for_us": "Exports agent chats to Markdown",
+    "code_check": "No network code"
+  },
+  {
+    "name": "Markdown Diff",
+    "use": "KB review",
+    "repo": "https://github.com/Blaylock1988/orca-markdown-diff",
+    "commit": "9384d2d164470e6c3a0d27887ce810c32137f1b6",
+    "commit_date": "2026-12-06",
+    "folder": "plugins/Blaylock1988__orca-markdown-diff",
+    "id": "markdown-diff",
+    "version": "0.3.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "workspace:read",
+      "storage:own"
+    ],
+    "contributes": [
+      "panels"
+    ],
+    "license": "see LICENSE file",
+    "license_file": true,
+    "description": "Shows a workspace branch's changed Markdown files rendered, with removed text in red and added text in green.",
+    "what_it_does_for_us": "Changed Markdown shown rendered, as a diff",
+    "code_check": "No outbound calls (fetch is an internal method)"
+  },
+  {
+    "name": "Obsidian Notes",
+    "use": "KB review",
+    "repo": "https://github.com/moilolon/orca-obsidian-notes",
+    "commit": "3cb1f893acdac58fc31e19899656c795cd344ecb",
+    "commit_date": "2026-12-14",
+    "folder": "plugins/moilolon__orca-obsidian-notes",
+    "id": "notes",
+    "version": "0.22.3",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "storage:own",
+      "workspace:read",
+      "agent:read",
+      "agent:launch",
+      "terminal:send"
+    ],
+    "contributes": [
+      "commands",
+      "keybindings",
+      "panels"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Read the notes of an Obsidian vault in Orca's sidebar: folder tree, search, callouts and [[links]], with the open note filling the panel.",
+    "what_it_does_for_us": "Browse a folder of notes: tree, search, links",
+    "code_check": "Opens links in a browser only"
+  },
+  {
+    "name": "Project Files",
+    "use": "KB review",
+    "repo": "https://github.com/youknowcast/orca-project-file-search",
+    "commit": "24ffe6a064ecca6d530f2596c5dc56b71f6e6a31",
+    "commit_date": "2026-12-08",
+    "folder": "plugins/youknowcast__orca-project-file-search",
+    "id": "project-file-search",
+    "version": "0.2.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.291",
+    "capabilities": [
+      "workspace:read",
+      "workspace:write",
+      "storage:own"
+    ],
+    "contributes": [
+      "panels"
+    ],
+    "license": "NONE FOUND",
+    "license_file": false,
+    "description": "Pick any local project, search its file names or contents, and open the chosen file in Orca's editor from a bot chat.",
+    "what_it_does_for_us": "Search file names and contents",
+    "code_check": "No network code"
+  },
+  {
+    "name": "Git History",
+    "use": "KB review",
+    "repo": "https://github.com/moseoh/orca-git-history",
+    "commit": "82aa5412f51d7ac813d6b6283ce83b009aa0298c",
+    "commit_date": "2026-11-05",
+    "folder": "plugins/moseoh__orca-git-history",
+    "id": "git-history",
+    "version": "0.1.2",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "workspace:read",
+      "workspace:write",
+      "storage:own"
+    ],
+    "contributes": [
+      "customEditors",
+      "newFiles"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Git history in an editor tab: commits, changed files and side-by-side diffs for your workspace or one file.",
+    "what_it_does_for_us": "Commits and side-by-side diffs",
+    "code_check": "No network code"
+  },
+  {
+    "name": "PDF Annotator",
+    "use": "Sources",
+    "repo": "https://github.com/akaganeite/pdf-annotator",
+    "commit": "3e26e66b39cbb3f5dce3d1d59f13ddd24edd0af7",
+    "commit_date": "2026-12-14",
+    "folder": "plugins/akaganeite__pdf-annotator",
+    "id": "pdf-annotator",
+    "version": "0.1.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "workspace:read",
+      "agent:read",
+      "terminal:send",
+      "storage:own",
+      "notifications:show"
+    ],
+    "contributes": [
+      "customEditors"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "View PDFs, select text to build a batch annotation queue, and send all quotes & comments directly to your active Orca Chat or CLI agent.",
+    "what_it_does_for_us": "Mark up PDFs, send quotes to the agent",
+    "code_check": "pdf.js bundled in editor/vendor; worker loaded from local file"
+  },
+  {
+    "name": "Office Preview",
+    "use": "Sources",
+    "repo": "https://github.com/apple-ouyang/orca-office-preview",
+    "commit": "8c3c5059862a6e3a0fd8048d2b34f48853ee649a",
+    "commit_date": "2026-12-04",
+    "folder": "plugins/apple-ouyang__orca-office-preview",
+    "id": "office-preview",
+    "version": "1.0.1",
+    "execution": "sandboxed-ui",
+    "min_orca": ">=1.4.248",
+    "capabilities": [],
+    "contributes": [
+      "customEditors"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Preview Word (.docx, .docm), Excel (.xlsx, .xlsm), and PowerPoint (.pptx, .pptm) files offline inside Orca editor tabs.",
+    "what_it_does_for_us": "Word, Excel, PowerPoint preview",
+    "code_check": "Sandboxed: Orca blocks network"
+  },
+  {
+    "name": "Office Studio",
+    "use": "Sources",
+    "repo": "https://github.com/crimama/orca-pptx-studio",
+    "commit": "580ee44dc9f973319b3f1fdeb1929395034dfd79",
+    "commit_date": "2026-12-11",
+    "folder": "plugins/crimama__orca-pptx-studio",
+    "id": "pptx-studio",
+    "version": "0.3.0",
+    "execution": "sandboxed-ui",
+    "min_orca": ">=1.4.248",
+    "capabilities": [],
+    "contributes": [
+      "customEditors"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "View and edit PowerPoint (.pptx), Word (.docx), and Excel (.xlsx) files offline inside Orca tabs with lossless OOXML saving.",
+    "what_it_does_for_us": "View and edit Office files",
+    "code_check": "Sandboxed: Orca blocks network"
+  },
+  {
+    "name": "Draw.io",
+    "use": "Diagrams",
+    "repo": "https://github.com/lindoo67/drawio-plugin",
+    "commit": "d6e9f535eaa54ee442938b069f4279f67cc5f4aa",
+    "commit_date": "2026-11-21",
+    "folder": "plugins/lindoo67__drawio-plugin",
+    "id": "drawio",
+    "version": "0.1.9",
+    "execution": "sandboxed-ui",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "storage:own"
+    ],
+    "contributes": [
+      "customEditors",
+      "newFiles"
+    ],
+    "license": "Apache-2.0",
+    "license_file": true,
+    "description": "Create and edit draw.io flowcharts, architecture diagrams, and multi-page diagrams entirely offline in Orca, with an infinite canvas, collapsible sidebar, popular vector shape libraries, undo and redo, automatic synchronization, and high-resolution PNG and SVG clipboard copying.",
+    "what_it_does_for_us": "Flowcharts and architecture diagrams",
+    "code_check": "draw.io bundled; started with offline=1 (editor/bootstrap)"
+  },
+  {
+    "name": "Mermaid Editor",
+    "use": "Diagrams",
+    "repo": "https://github.com/Pr1p/orca-mermaid-editor",
+    "commit": "fb8bebb2f5a29fbf725ffb087e30b689b3650174",
+    "commit_date": "2026-11-10",
+    "folder": "plugins/Pr1p__orca-mermaid-editor",
+    "id": "mermaid-editor",
+    "version": "0.3.2",
+    "execution": "sandboxed-ui",
+    "min_orca": ">=1.4.245",
+    "capabilities": [],
+    "contributes": [
+      "customEditors"
+    ],
+    "license": "see LICENSE file",
+    "license_file": true,
+    "description": "Editable Mermaid diagrams with live rendering: chart, split, and source views. Works with the Mermaid view toggle on .mmd files.",
+    "what_it_does_for_us": "Mermaid diagrams with live preview",
+    "code_check": "Sandboxed: Orca blocks network"
+  },
+  {
+    "name": "Session Check",
+    "use": "Safety",
+    "repo": "https://github.com/brodesigns/orca-session-check",
+    "commit": "336b9e85bb243b15b7283daef16f650c979197a7",
+    "commit_date": "2026-12-03",
+    "folder": "plugins/brodesigns__orca-session-check",
+    "id": "session-check",
+    "version": "1.4.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.259",
+    "capabilities": [
+      "workspace:read",
+      "workspace:write",
+      "agent:read",
+      "storage:own",
+      "settings:own",
+      "notifications:show"
+    ],
+    "contributes": [
+      "commands",
+      "events",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "see LICENSE file",
+    "license_file": true,
+    "description": "See at a glance which of your Orca worktrees still have uncommitted files, unpushed commits, stashes or a running agent, and which sessions are safe to close. Status bar count, a notification when an agent leaves open work, and a warning for files named like secrets that are not ignored. Optionally the state of each branch's GitHub pull request or GitLab merge request. One click shows a worktree's page locally. Read-only for your repositories, no network unless you turn the pull request state on.",
+    "what_it_does_for_us": "Uncommitted work and secret-like files",
+    "code_check": "Local only"
+  },
+  {
+    "name": "Purser",
+    "use": "Safety",
+    "repo": "https://github.com/santigamo/orca-purser",
+    "commit": "538c80fc7ddcd9914ec77e1f533a2b12cbb003a1",
+    "commit_date": "2026-12-08",
+    "folder": "plugins/santigamo__orca-purser",
+    "id": "purser",
+    "version": "0.2.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "secrets:own",
+      "storage:own",
+      "notifications:show",
+      "workspace:read"
+    ],
+    "contributes": [
+      "commands",
+      "events",
+      "hooks",
+      "panels",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Paste API keys into a masked field instead of the chat. Claude Code, Codex and other agents use them by name, per project, and never see the values.",
+    "what_it_does_for_us": "Agents use keys without seeing them",
+    "code_check": "Local socket; installs a purser command in ~/.local/bin and a skill in ~/.claude/skills"
+  },
+  {
+    "name": "Context Meter",
+    "use": "Usage",
+    "repo": "https://github.com/Ellebam/orca-context-meter",
+    "commit": "c820fdd5e9a014ca1c14f2ae96e883520159e4a9",
+    "commit_date": "2026-12-08",
+    "folder": "plugins/Ellebam__orca-context-meter",
+    "id": "context-meter",
+    "version": "0.2.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "settings:own"
+    ],
+    "contributes": [
+      "commands",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "How full each coding agent's context is: every live Claude Code, Codex, Hermes and Antigravity agent in Orca's sidebar, on this machine and your paired Orcas, fullest first, with its compactions. Hermes sizes are estimated from the conversation. No setup.",
+    "what_it_does_for_us": "How full each agent context is",
+    "code_check": "No network code"
+  },
+  {
+    "name": "Token Monitor",
+    "use": "Usage",
+    "repo": "https://github.com/ccyet/orca-token-monitor",
+    "commit": "b3d70533e8953f5d0c7de4b30f1062c7094dcaa7",
+    "commit_date": "2026-12-09",
+    "folder": "plugins/ccyet__orca-token-monitor",
+    "id": "token-monitor",
+    "version": "0.2.2",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.259",
+    "capabilities": [
+      "workspace:read",
+      "agent:read",
+      "history:read",
+      "storage:own"
+    ],
+    "contributes": [
+      "panels"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Live output tok/s, token and cache breakdown, and per-agent usage for the agents in your workspace. Reads local transcripts only; no network. 实时显示工作区里各智能体的输出速率、Token 与缓存拆解、按智能体归因的用量；只读本地会话记录，不联网。",
+    "what_it_does_for_us": "Tokens and speed from local transcripts",
+    "code_check": "No network code; reads local transcripts"
+  },
+  {
+    "name": "Skill Usage",
+    "use": "Usage",
+    "repo": "https://github.com/brodesigns/orca-skill-usage",
+    "commit": "1594dd4de82d9756bdf09886406d0299a19ce433",
+    "commit_date": "2026-11-18",
+    "folder": "plugins/brodesigns__orca-skill-usage",
+    "id": "skill-usage",
+    "version": "1.1.0",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.248",
+    "capabilities": [
+      "storage:own",
+      "agent:read",
+      "workspace:read"
+    ],
+    "contributes": [
+      "events",
+      "hooks",
+      "panels"
+    ],
+    "license": "see LICENSE file",
+    "license_file": true,
+    "description": "See which skills, MCP servers, agents and plugins of Claude Code, Codex and Gemini you really use, per project, and what the unused ones cost in context tokens. English, German and Spanish. Local only, no tracking.",
+    "what_it_does_for_us": "Which skills and MCP servers agents use",
+    "code_check": "No network code"
+  },
+  {
+    "name": "Session Cockpit",
+    "use": "Usage",
+    "repo": "https://github.com/Sorasukiawa/orca-session-cockpit",
+    "commit": "3770d95df02bc9b2a3123f75e6d1bb34cd9418a6",
+    "commit_date": "2026-12-07",
+    "folder": "plugins/Sorasukiawa__orca-session-cockpit",
+    "id": "session-cockpit",
+    "version": "1.0.2",
+    "execution": "trusted-worker",
+    "min_orca": ">=1.4.259",
+    "capabilities": [
+      "workspace:read",
+      "workspace:write",
+      "agent:read",
+      "history:read",
+      "storage:own",
+      "settings:own"
+    ],
+    "contributes": [
+      "commands",
+      "events",
+      "panels",
+      "settings",
+      "statusBarItems"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Focused Orca sidebar & status-bar cockpit for Claude Code, Codex, and Antigravity: live context window bar, real-time tok/s, session/today/7d token usage, 5h/7d quotas, git +/- summary, todos, and cross-workspace confirmation alerts. Local read-only, zero network requests.",
+    "what_it_does_for_us": "Context, tokens and confirmation alerts",
+    "code_check": "No network code"
+  },
+  {
+    "name": "Word Document Viewer",
+    "use": "Sources (official)",
+    "repo": "https://github.com/stablyai/orca-plugins/tree/main/plugins/docx",
+    "commit": "f1a43b8ea22b271ad983e87ceafa46c7d59aa49d",
+    "commit_date": "2026-12-13",
+    "folder": "plugins/stablyai__orca-plugins/docx",
+    "id": "orca-docx",
+    "version": "2.0.1",
+    "execution": "sandboxed-ui",
+    "min_orca": ">=1.4.248",
+    "capabilities": [],
+    "contributes": [
+      "customEditors"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Read Word (.docx) documents in Orca: page layout, find, tracked changes, comments, links and zoom.",
+    "what_it_does_for_us": "Read .docx with tracked changes and comments",
+    "code_check": "Official, reviewed by Orca; sandboxed"
+  },
+  {
+    "name": "Spreadsheet",
+    "use": "Sources (official)",
+    "repo": "https://github.com/stablyai/orca-plugins/tree/main/plugins/spreadsheet",
+    "commit": "f1a43b8ea22b271ad983e87ceafa46c7d59aa49d",
+    "commit_date": "2026-12-13",
+    "folder": "plugins/stablyai__orca-plugins/spreadsheet",
+    "id": "orca-spreadsheet",
+    "version": "2.0.2",
+    "execution": "sandboxed-ui",
+    "min_orca": ">=1.4.248",
+    "capabilities": [],
+    "contributes": [
+      "customEditors"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Open and edit Excel and OpenDocument spreadsheets in Orca's editor: cells, formulas, rows and columns, with undo. Saves .xlsx, .xlsm and .ods in place, keeping their formatting.",
+    "what_it_does_for_us": "Edit Excel and OpenDocument sheets",
+    "code_check": "Official, reviewed by Orca; sandboxed"
+  },
+  {
+    "name": "Excalidraw",
+    "use": "Diagrams (official)",
+    "repo": "https://github.com/stablyai/orca-plugins/tree/main/plugins/excalidraw",
+    "commit": "f1a43b8ea22b271ad983e87ceafa46c7d59aa49d",
+    "commit_date": "2026-12-13",
+    "folder": "plugins/stablyai__orca-plugins/excalidraw",
+    "id": "orca-excalidraw",
+    "version": "2.6.0",
+    "execution": "sandboxed-ui",
+    "min_orca": ">=1.4.248",
+    "capabilities": [],
+    "contributes": [
+      "customEditors",
+      "newFiles"
+    ],
+    "license": "MIT",
+    "license_file": true,
+    "description": "Draw and edit Excalidraw diagrams, Obsidian .excalidraw.md notes, and .excalidraw.svg and .excalidraw.png images in Orca.",
+    "what_it_does_for_us": "Diagrams",
+    "code_check": "Official, reviewed by Orca; sandboxed"
+  }
+]

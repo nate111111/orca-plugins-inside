@@ -1,0 +1,65 @@
+{
+  "manifestVersion": 2,
+  "id": "drawio",
+  "publisher": "lindoo67",
+  "name": "Draw.io",
+  "version": "0.1.9",
+  "execution": "sandboxed-ui",
+  "description": "Create and edit draw.io flowcharts, architecture diagrams, and multi-page diagrams entirely offline in Orca, with an infinite canvas, collapsible sidebar, popular vector shape libraries, undo and redo, automatic synchronization, and high-resolution PNG and SVG clipboard copying.",
+  "license": "Apache-2.0",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "drawio",
+        "title": "Draw.io",
+        "extensions": [
+          ".drawio",
+          ".drawio.xml"
+        ],
+        "entry": "editor/index.html",
+        "frame": "isolated",
+        "priority": "default",
+        "icon": "images/tab-icon.png"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "drawing",
+        "title": "New Draw.io Diagram",
+        "extension": ".drawio",
+        "template": "templates/empty.drawio",
+        "icon": "images/tab-icon.png"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ],
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.webp",
+    "alt": "Orange and cyan flowchart cards on a dark blue background with the title Draw.io by LinDoo"
+  },
+  "screenshots": [
+    {
+      "path": "images/editing-light.png",
+      "alt": "Draw.io editor in the light theme, showing an offline diagram workflow and popular shape libraries",
+      "caption": "Light Theme · Offline Diagram Editing"
+    },
+    {
+      "path": "images/editing-dark.png",
+      "alt": "Draw.io editor in the dark theme, showing the same flowchart and page settings",
+      "caption": "Matches Orca's Dark Theme"
+    },
+    {
+      "path": "images/editing-selection.png",
+      "alt": "Draw.io editor with a selected flowchart node and node styling options shown on the right",
+      "caption": "Shape Selection and Style Editing"
+    }
+  ]
+}

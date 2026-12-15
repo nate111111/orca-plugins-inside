@@ -1,0 +1,218 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-catalog.v2.schema.json",
+  "catalogVersion": 2,
+  "name": "unitea1992 Orca Extensions",
+  "owner": "unitea1992",
+  "plugins": [
+    {
+      "id": "unitea1992.gate-inbox",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/unitea1992/orca-extensions.git",
+        "ref": "main",
+        "path": "plugins/gate-inbox"
+      },
+      "description": "Gate Inbox: Orca の決定ゲート（確認待ち）を右サイドバーに積み、番号＋一言の回答行を Run ごとにコピーする。件数をステータスバーに出し、新着を通知する。",
+      "categories": [
+        "productivity"
+      ],
+      "releases": [
+        {
+          "version": "0.2.0",
+          "commit": "78182bbef509231577cb0e040a9aba714f50e8d8",
+          "contentHash": "2bea5e01db7973f9b971c20b3f1d798fac638c3841d56f99a9692e4df4882bac",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Gate Inbox",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Gate Inbox"
+            },
+            {
+              "kind": "commands",
+              "name": "Gate Inbox: 右サイドバーを開閉"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "確認待ち"
+            }
+          ],
+          "capabilities": [
+            "settings:own",
+            "storage:own",
+            "notifications:show"
+          ],
+          "license": "MIT",
+          "repository": "https://github.com/unitea1992/orca-extensions",
+          "updatedAt": "2026-11-13",
+          "changelog": "確認待ちの件数をステータスバーに出し（設定で切れる）、新しい確認待ちをデスクトップ通知する。ペアリング名に空白や日本語があると読めない不具合、読み取りの一時的な失敗で一覧が消える不具合を直した。"
+        },
+        {
+          "version": "0.1.1",
+          "commit": "7794bea682844181430097ecd51107b60f1ff43c",
+          "contentHash": "d0e27de81a905497c9e5e2f26788ed3464bba6f0a2e095597870d7bb9881cdae",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Gate Inbox",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Gate Inbox"
+            }
+          ],
+          "capabilities": [
+            "settings:own",
+            "storage:own"
+          ],
+          "license": "MIT",
+          "repository": "https://github.com/unitea1992/orca-extensions",
+          "updatedAt": "2026-11-10",
+          "changelog": "プラグイン名とタブ名を Gate Inbox に統一した。表示名のみの変更で、id・アクセス権・設定キーは変わらない。"
+        },
+        {
+          "version": "0.1.0",
+          "commit": "0f8014786713801aecffc6479b05ecbe5105a425",
+          "contentHash": "af149714c4e88c2fb00c82adb9a0fe507569000cfd0ffc6afdbb59266e44d399",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "確認待ち",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "確認待ち"
+            }
+          ],
+          "capabilities": [
+            "settings:own",
+            "storage:own"
+          ],
+          "license": "MIT",
+          "repository": "https://github.com/unitea1992/orca-extensions",
+          "updatedAt": "2026-11-10",
+          "changelog": "最初のリリース。Run ごとの確認待ち一覧（折りたたみ可）、番号＋一言の回答行のコピー、未回答のみの絞り込み、相対時刻。"
+        }
+      ]
+    },
+    {
+      "id": "unitea1992.agent-meter",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/unitea1992/orca-extensions.git",
+        "ref": "main",
+        "path": "plugins/agent-meter"
+      },
+      "description": "Agent Meter: リモートの Orca サーバーで動くコーディングエージェントの、モデル別の出力速度（tok/s）とエージェント別のコンテキスト使用率を、右サイドバーに出す。",
+      "categories": [
+        "productivity"
+      ],
+      "releases": [
+        {
+          "version": "0.1.4",
+          "commit": "b1404e6dca83f82c360c11594c7b572d2d32079d",
+          "contentHash": "59c0ab6ee41622a46ee468fd3637ce43ea2842ad997e42318793d205418f50fa",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Agent Meter",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "パフォーマンス"
+            }
+          ],
+          "capabilities": [
+            "settings:own"
+          ],
+          "license": "MIT",
+          "repository": "https://github.com/unitea1992/orca-extensions",
+          "updatedAt": "2026-11-16",
+          "changelog": "期間内に速度が測れたモデルは、稼働中のエージェントがいなくてもパフォーマンス一覧に見出しと tok/s を出すようにした。OpenCode のチャットセッションは Orca のエージェント一覧に出ないため、DeepSeek 以外のモデルが消えていた。"
+        },
+        {
+          "version": "0.1.3",
+          "commit": "c1c39ea9dc1cb66c8297b12335af1caa997c29c3",
+          "contentHash": "036a155c0aa35fb3c8b05eb3bc9dff127d71c5058588a11efbbe7575bb02bfea",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Agent Meter",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "パフォーマンス"
+            }
+          ],
+          "capabilities": [
+            "settings:own"
+          ],
+          "license": "MIT",
+          "repository": "https://github.com/unitea1992/orca-extensions",
+          "updatedAt": "2026-11-13",
+          "changelog": "モデルの表示名を決め打ちせず、各エージェントのモデル一覧（Codex・pi・OpenCode）の名前を使い、無ければ単語表なしの規則で整える。名前末尾の注記は控えめに出し先に省略する。DSH を Orca のエージェント一覧から拾い、他のエージェントと同じ行の形にした。"
+        },
+        {
+          "version": "0.1.2",
+          "commit": "ef7c307cd104b5b139c979b9395bc194334f9db8",
+          "contentHash": "d29cf7aec10244a4540d36ab9c487759e4c1f3e5ca6d7a651e11331e734df8b9",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Agent Meter",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "パフォーマンス"
+            }
+          ],
+          "capabilities": [
+            "settings:own"
+          ],
+          "license": "MIT",
+          "repository": "https://github.com/unitea1992/orca-extensions",
+          "updatedAt": "2026-11-13",
+          "changelog": "dsh-tui のセッションを拾うようにした。DSH のコンテキストにキャッシュ分を足し、/model での途中の切り替えに追従する。"
+        },
+        {
+          "version": "0.1.1",
+          "commit": "155a99bdc72f93ba1035d7c3d1fbd5dc54db7020",
+          "contentHash": "1c95111c6a7155411938cc62419efa4d0ae071c3d735bd22c6d3c956e5c3b3fc",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Agent Meter",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "パフォーマンス"
+            }
+          ],
+          "capabilities": [
+            "settings:own"
+          ],
+          "license": "MIT",
+          "repository": "https://github.com/unitea1992/orca-extensions",
+          "updatedAt": "2026-11-13",
+          "changelog": "DSH 0.2 の実ログの使用量（inputTokens / outputTokens）を読むようにした。0.1.0 では DSH が一覧に出なかった。"
+        },
+        {
+          "version": "0.1.0",
+          "commit": "26449759b3287b66d0371eec140ed7f080e8ceec",
+          "contentHash": "8a161c48d4031b3c47a5d787fce9c71df5b75872cc2867a708fd542fde8b6e17",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Agent Meter",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "パフォーマンス"
+            }
+          ],
+          "capabilities": [
+            "settings:own"
+          ],
+          "license": "MIT",
+          "repository": "https://github.com/unitea1992/orca-extensions",
+          "updatedAt": "2026-11-13",
+          "changelog": "最初のリリース。SSH でリモートのサーバーのログを読み、Claude Code・Codex・pi・OpenCode・DSH のモデル別 tok/s（effort 別）とエージェント別のコンテキスト使用率をパネルに出す。パネルを開いている間だけ読む。"
+        }
+      ]
+    }
+  ]
+}

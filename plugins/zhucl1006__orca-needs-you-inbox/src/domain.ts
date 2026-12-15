@@ -1,0 +1,3366 @@
+import {
+  COMPLETED_RETENTION_MS,
+  DEFAULT_NOTIFICATIONS_ENABLED,
+  DEFAULT_POLL_INTERVAL_SECONDS,
+  InboxRpcError,
+  MAX_BRANCH_CHARS,
+  MAX_CACHED_CONTEXT_CHARS,
+  MAX_CACHED_PIPELINES,
+  MAX_COMPLETED_PIPELINES,
+  MAX_DISPLAY_NAME_CHARS,
+  MAX_HANDOFF_SUMMARY_CHARS,
+  MAX_NODE_MARKDOWN_CHARS,
+  MAX_NOTIFIED_KEYS,
+  MAX_REPLIED_SNAPSHOTS,
+  MAX_WORKER_TASK_SUMMARY_CHARS,
+  PENDING_ACK_TTL_MS,
+  STATUS_BAR_ITEM_ID,
+  VALID_POLL_INTERVALS,
+  type ActivePipelineItem,
+  type ActivePipelineStatus,
+  type CompletedPipelineItem,
+  type CompletedPipelineStatus,
+  type InboxExternalLink,
+  type InboxExternalLinkKind,
+  type InboxItem,
+  type InboxOption,
+  type InboxQuestion,
+  type InboxSnapshot,
+  type NotifiedKeysMap,
+  type RelayNode,
+  type RelayNodeVisualState,
+  type RepliedSnapshotsMap,
+  type StatusBarState,
+  type SubmitReplyInput,
+  type WorkerPod,
+  type WorkerPodStatus,
+  type WorkerWorkspaceKind
+} from './protocol.ts'
+
+export type RawBotSummary = {
+  id: string
+  name: string
+  paused?: boolean
+}
+
+export type RawQuestionReply = {
+  label?: unknown
+  detail?: unknown
+  recommended?: unknown
+}
+
+export type RawDecision = {
+  question?: unknown
+  prompt?: unknown
+  multi?: unknown
+  replies?: RawQuestionReply[]
+}
+
+export type RawAskQuestion = {
+  question?: unknown
+  prompt?: unknown
+  multi?: unknown
+  recommended?: unknown
+  options?: RawQuestionReply[]
+  replies?: RawQuestionReply[]
+}
+
+export type RawItemLink = {
+  kind?: unknown
+  ref?: unknown
+  url?: unknown
+  title?: unknown
+  label?: unknown
+  report?: unknown
+  pr?: {
+    number?: unknown
+    url?: unknown
+    title?: unknown
+    ref?: unknown
+  } | null
+}
+
+export type RawBotItem = {
+  uid?: unknown
+  number?: unknown
+  title?: unknown
+  description?: unknown
+  status?: unknown
+  chat?: {
+    id?: unknown
+    kind?: unknown
+    title?: unknown
+  } | null
+  question?: {
+    eventId?: unknown
+    gist?: unknown
+    text?: unknown
+    decisions?: RawDecision[]
+  } | null
+  wait?: unknown
+  closeNote?: unknown
+  links?: RawItemLink[]
+  version?: unknown
+  lastEventId?: unknown
+  lastActivityAt?: unknown
+  createdAt?: unknown
+  updatedAt?: unknown
+  closedAt?: unknown
+}
+
+export type RawItemEvent = {
+  id?: unknown
+  kind?: unknown
+  at?: unknown
+  data?: {
+    ask?: {
+      context?: unknown
+      questions?: RawAskQuestion[]
+    } | null
+  } | null
+}
+
+export type RawItemShowResult = {
+  item?: RawBotItem | null
+  events?: RawItemEvent[]
+}
+
+export type RawBotChat = {
+  id?: unknown
+  title?: unknown
+  lastActivityAt?: unknown
+  lastAsked?: unknown
+  lastSaid?: unknown
+  home?: unknown
+  self?: unknown
+  closed?: unknown
+  threadId?: unknown
+}
+
+export type RawOrchestrationMessage = {
+  id?: unknown
+  type?: unknown
+  from?: unknown
+  to?: unknown
+  from_handle?: unknown
+  to_handle?: unknown
+  subject?: unknown
+  body?: unknown
+  thread_id?: unknown
+  threadId?: unknown
+  run_id?: unknown
+  runId?: unknown
+  chatId?: unknown
+  sequence?: unknown
+  created_at?: unknown
+  createdAt?: unknown
+  timestamp?: unknown
+  delivered_at?: unknown
+  payload?: unknown
+  handled?: unknown
+}
+
+export type RawWorktreeAgent = {
+  paneKey?: unknown
+  address?: unknown
+  orcaSessionId?: unknown
+  parentPaneKey?: unknown
+  state?: unknown
+  agentType?: unknown
+  prompt?: unknown
+  taskTitle?: unknown
+  conversationName?: unknown
+  lastAsked?: unknown
+  lastAssistantMessage?: unknown
+  displayName?: unknown
+  preview?: unknown
+  stateStartedAt?: unknown
+  updatedAt?: unknown
+}
+
+export type RawWorktreeEntry = {
+  workspaceKind?: unknown
+  worktreeId?: unknown
+  hostId?: unknown
+  bot?: unknown
+  botHome?: unknown
+  branch?: unknown
+  displayName?: unknown
+  isArchived?: unknown
+  status?: unknown
+  preview?: unknown
+  lastActivityAt?: unknown
+  createdAt?: unknown
+  linkedItems?: unknown
+  linkedIssue?: unknown
+  linkedPR?: unknown
+  agents?: RawWorktreeAgent[]
+}
+
+export type RawTerminalEntry = {
+  handle?: unknown
+  ptyId?: unknown
+  orphaned?: unknown
+  recordedPaneKey?: unknown
+  worktreeId?: unknown
+  branch?: unknown
+  connected?: unknown
+  writable?: unknown
+  executionHostId?: unknown
+}
+
+export type PluginSettingsValues = {
+  pollIntervalSeconds: number
+  notificationsEnabled: boolean
+}
+
+export const STALE_REPLY_WARNING_TEXT =
+  '已于 2 分钟前发送批复但 Bot 尚未推进状态，可点击打开原会话核查或重新发送'
+
+export function isValidPollInterval(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    (VALID_POLL_INTERVALS as readonly number[]).includes(value)
+  )
+}
+
+export function parseSettings(raw: Record<string, unknown> | null | undefined): PluginSettingsValues {
+  const rawInterval = raw?.pollIntervalSeconds
+  const pollIntervalSeconds = isValidPollInterval(rawInterval)
+    ? rawInterval
+    : DEFAULT_POLL_INTERVAL_SECONDS
+
+  const rawNotifications = raw?.notificationsEnabled
+  const notificationsEnabled =
+    typeof rawNotifications === 'boolean' ? rawNotifications : DEFAULT_NOTIFICATIONS_ENABLED
+
+  return { pollIntervalSeconds, notificationsEnabled }
+}
+
+export function normalizeChatId(rawChatId: string): string {
+  return rawChatId
+    .trim()
+    .replace(/^chat:/, '')
+    .replace(/^orca_session_id:/, '')
+}
+
+export function toEpochMs(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value)
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed
+    }
+  }
+  return fallback
+}
+
+export function sanitizeExternalUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) {
+    return null
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null
+    }
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
+export function classifyLinkKind(url: string, rawKind?: string): InboxExternalLinkKind {
+  const kind = rawKind?.toLowerCase()
+  if (kind === 'pr') {
+    return 'pr'
+  }
+  if (kind === 'issue') {
+    return 'issue'
+  }
+  if (kind === 'notion') {
+    return 'notion'
+  }
+  try {
+    const parsed = new URL(url)
+    const host = parsed.hostname.toLowerCase()
+    const path = parsed.pathname.toLowerCase()
+    if (host === 'notion.so' || host.endsWith('.notion.so') || host.endsWith('.notion.site')) {
+      return 'notion'
+    }
+    if (/\/pull\/\d+/.test(path) || /\/merge_requests\/\d+/.test(path)) {
+      return 'pr'
+    }
+    if (/\/issues\/\d+/.test(path) || /\/browse\/[a-z0-9]+-\d+/i.test(path)) {
+      return 'issue'
+    }
+  } catch {
+    return 'url'
+  }
+  return 'url'
+}
+
+function defaultLabelForUrl(url: string, kind: InboxExternalLinkKind): string {
+  try {
+    const parsed = new URL(url)
+    const segments = parsed.pathname.split('/').filter(Boolean)
+    if (kind === 'pr' && segments.length >= 2) {
+      return `PR #${segments[segments.length - 1]}`
+    }
+    if (kind === 'issue' && segments.length >= 1) {
+      return `Issue ${segments[segments.length - 1]}`
+    }
+    if (kind === 'notion') {
+      return 'Notion 文档'
+    }
+    return parsed.hostname
+  } catch {
+    return '外部链接'
+  }
+}
+
+export function extractExternalLinks(
+  rawLinks: readonly RawItemLink[] | undefined,
+  extraTexts: readonly string[]
+): InboxExternalLink[] {
+  const seen = new Map<string, InboxExternalLink>()
+
+  const addLink = (rawUrl: string, preferredLabel?: string, rawKind?: string): void => {
+    const sanitized = sanitizeExternalUrl(rawUrl)
+    if (!sanitized) {
+      return
+    }
+    const kind = classifyLinkKind(sanitized, rawKind)
+    const label = preferredLabel?.trim() || defaultLabelForUrl(sanitized, kind)
+    const existing = seen.get(sanitized)
+    if (!existing) {
+      seen.set(sanitized, { label, url: sanitized, kind })
+      return
+    }
+    if (preferredLabel?.trim() && existing.label === defaultLabelForUrl(sanitized, existing.kind)) {
+      seen.set(sanitized, { label: preferredLabel.trim(), url: sanitized, kind })
+    }
+  }
+
+  for (const link of rawLinks ?? []) {
+    if (!link || typeof link !== 'object') {
+      continue
+    }
+    const rawKind = typeof link.kind === 'string' ? link.kind : undefined
+    if (rawKind === 'pr' && link.pr && typeof link.pr === 'object') {
+      const prUrl = typeof link.pr.url === 'string' ? link.pr.url : ''
+      const prNum = typeof link.pr.number === 'number' ? `#${link.pr.number}` : ''
+      const prTitle = typeof link.pr.title === 'string' ? link.pr.title.trim() : ''
+      const label = prTitle ? `PR ${prNum}: ${prTitle}`.trim() : prNum ? `PR ${prNum}` : undefined
+      if (prUrl) {
+        addLink(prUrl, label, 'pr')
+      }
+    }
+    if (typeof link.url === 'string') {
+      const label =
+        typeof link.title === 'string'
+          ? link.title
+          : typeof link.label === 'string'
+            ? link.label
+            : undefined
+      addLink(link.url, label, rawKind)
+    }
+    if (typeof link.ref === 'string') {
+      const label =
+        typeof link.title === 'string'
+          ? link.title
+          : typeof link.label === 'string'
+            ? link.label
+            : undefined
+      addLink(link.ref, label, rawKind)
+    }
+    if (typeof link.report === 'string') {
+      addLink(link.report, '报告链接', rawKind)
+    }
+  }
+
+  const markdownLinkRe = /\[([^\]]+)\]\(([^)\s]+)\)/g
+  const bareUrlRe =
+    /https?:\/\/[^\s<>"')\]`\uff08\uff09\u3010\u3011\u300a\u300b\u300c\u300d\u300e\u300f\uff0c\u3002\uff1b\uff1a\uff01\uff1f\u3001]+/g
+
+  for (const text of extraTexts) {
+    if (!text) {
+      continue
+    }
+    let match: RegExpExecArray | null
+    markdownLinkRe.lastIndex = 0
+    while ((match = markdownLinkRe.exec(text)) !== null) {
+      addLink(match[2], match[1])
+    }
+    bareUrlRe.lastIndex = 0
+    while ((match = bareUrlRe.exec(text)) !== null) {
+      const cleaned = match[0].replace(/[.,;:!?`）》】」』，。；：！？、]+$/, '')
+      addLink(cleaned)
+    }
+  }
+
+  return Array.from(seen.values())
+}
+
+function filterValidOptions(rawOptions: readonly RawQuestionReply[] | undefined): RawQuestionReply[] {
+  const out: RawQuestionReply[] = []
+  for (const opt of rawOptions ?? []) {
+    if (!opt || typeof opt.label !== 'string') {
+      continue
+    }
+    if (!opt.label.trim()) {
+      continue
+    }
+    out.push(opt)
+  }
+  return out
+}
+
+function mapOptions(validOptions: readonly RawQuestionReply[]): InboxOption[] {
+  return validOptions.map((opt) => {
+    const label = (opt.label as string).trim()
+    const detail = typeof opt.detail === 'string' && opt.detail.trim() ? opt.detail.trim() : undefined
+    return detail ? { label, detail } : { label }
+  })
+}
+
+export function mapDecisionsToQuestions(decisions: readonly RawDecision[] | undefined): InboxQuestion[] {
+  const out: InboxQuestion[] = []
+  for (const decision of decisions ?? []) {
+    if (!decision || typeof decision !== 'object') {
+      continue
+    }
+    const prompt =
+      typeof decision.question === 'string' && decision.question.trim()
+        ? decision.question.trim()
+        : typeof decision.prompt === 'string' && decision.prompt.trim()
+          ? decision.prompt.trim()
+          : '请选择批复'
+    const validReplies = filterValidOptions(decision.replies)
+    const options = mapOptions(validReplies)
+    const recommendedIndex = validReplies.findIndex((reply) => reply.recommended === true)
+    const question: InboxQuestion = {
+      prompt,
+      options,
+      multi: Boolean(decision.multi)
+    }
+    if (recommendedIndex >= 0 && recommendedIndex < options.length) {
+      question.recommended = recommendedIndex
+    }
+    out.push(question)
+  }
+  return out
+}
+
+export function mapAskEventQuestions(askQuestions: readonly RawAskQuestion[] | undefined): InboxQuestion[] {
+  const out: InboxQuestion[] = []
+  for (const q of askQuestions ?? []) {
+    if (!q || typeof q !== 'object') {
+      continue
+    }
+    const prompt =
+      typeof q.prompt === 'string' && q.prompt.trim()
+        ? q.prompt.trim()
+        : typeof q.question === 'string' && q.question.trim()
+          ? q.question.trim()
+          : '请选择批复'
+    const validChoices = filterValidOptions(q.options ?? q.replies)
+    const options = mapOptions(validChoices)
+    let recommended: number | undefined
+    if (
+      typeof q.recommended === 'number' &&
+      Number.isInteger(q.recommended) &&
+      q.recommended >= 0 &&
+      q.recommended < options.length
+    ) {
+      recommended = q.recommended
+    } else {
+      const boolIdx = validChoices.findIndex((choice) => choice.recommended === true)
+      if (boolIdx >= 0 && boolIdx < options.length) {
+        recommended = boolIdx
+      }
+    }
+    const question: InboxQuestion = {
+      prompt,
+      options,
+      multi: Boolean(q.multi)
+    }
+    if (recommended !== undefined) {
+      question.recommended = recommended
+    }
+    out.push(question)
+  }
+  return out
+}
+
+export function findLatestAskEvent(
+  events: readonly RawItemEvent[] | undefined,
+  preferredEventId?: string
+): RawItemEvent | null {
+  if (!events || events.length === 0) {
+    return null
+  }
+  if (preferredEventId) {
+    const exact = events.find((ev) => ev?.id === preferredEventId && ev?.data?.ask)
+    if (exact) {
+      return exact
+    }
+  }
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i]?.data?.ask) {
+      return events[i]
+    }
+  }
+  return null
+}
+
+export function mergeQuestionDetails(
+  fromDecisions: InboxQuestion[],
+  fromShow: InboxQuestion[]
+): InboxQuestion[] {
+  if (fromDecisions.length === 0) {
+    return fromShow
+  }
+  if (fromShow.length === 0) {
+    return fromDecisions
+  }
+  return fromDecisions.map((q, idx) => {
+    const showQ = fromShow[idx]
+    if (!showQ) {
+      return q
+    }
+    const mergedOptions = q.options.map((opt, optIdx) => {
+      if (opt.detail) {
+        return opt
+      }
+      const showOpt = showQ.options[optIdx]
+      return showOpt?.detail && showOpt.label === opt.label ? { ...opt, detail: showOpt.detail } : opt
+    })
+    return {
+      ...q,
+      options: mergedOptions,
+      recommended: q.recommended ?? showQ.recommended,
+      multi: Boolean(q.multi || showQ.multi)
+    }
+  })
+}
+
+function normalizeContextBlock(raw: string): string {
+  return raw.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').trim()
+}
+
+export function stripAskContextPrefix(questionText: string, askContext?: string): string {
+  const cleanQ = normalizeContextBlock(questionText)
+  if (!cleanQ || !askContext) {
+    return cleanQ
+  }
+  const cleanAsk = normalizeContextBlock(askContext)
+  if (!cleanAsk || !cleanQ.startsWith(cleanAsk)) {
+    return cleanQ
+  }
+  const rest = cleanQ.slice(cleanAsk.length)
+  if (rest.length === 0) {
+    return ''
+  }
+  const hasWhitespaceBoundary = /^[\s\n]/.test(rest)
+  const endsWithSentencePunct = /[。！？；：.!?:;]$/.test(cleanAsk)
+  if (hasWhitespaceBoundary || endsWithSentencePunct) {
+    return rest.trim()
+  }
+  return cleanQ
+}
+
+export function buildItemContext(parts: {
+  askContext?: string
+  questionText?: string
+  description?: string
+  firstPrompt?: string
+}): string {
+  const chunks: string[] = []
+  const seen = new Set<string>()
+  const pushUnique = (raw?: string): void => {
+    if (!raw) {
+      return
+    }
+    const text = normalizeContextBlock(raw)
+    if (!text || seen.has(text)) {
+      return
+    }
+    seen.add(text)
+    chunks.push(text)
+  }
+
+  pushUnique(parts.askContext)
+  if (parts.questionText) {
+    const strippedQuestion = stripAskContextPrefix(parts.questionText, parts.askContext)
+    const cleanFirstPrompt = parts.firstPrompt ? normalizeContextBlock(parts.firstPrompt) : ''
+    if (strippedQuestion && strippedQuestion !== cleanFirstPrompt) {
+      pushUnique(strippedQuestion)
+    }
+  }
+  if (chunks.length === 0) {
+    pushUnique(parts.description)
+  }
+  return chunks.join('\n\n')
+}
+
+export function mapRawItemToInboxItem(
+  rawItem: RawBotItem,
+  bot: { id: string; name: string },
+  showResult?: RawItemShowResult | null,
+  nowMs = Date.now()
+): InboxItem | null {
+  if (rawItem.status !== 'needs_you') {
+    return null
+  }
+  const uid = typeof rawItem.uid === 'string' ? rawItem.uid.trim() : ''
+  const number = typeof rawItem.number === 'number' ? rawItem.number : NaN
+  const rawChatId = typeof rawItem.chat?.id === 'string' ? rawItem.chat.id : ''
+  const chatId = normalizeChatId(rawChatId)
+  if (!uid || !Number.isFinite(number) || !chatId) {
+    return null
+  }
+
+  const version = typeof rawItem.version === 'number' && Number.isFinite(rawItem.version) ? rawItem.version : 1
+  const qEventId = typeof rawItem.question?.eventId === 'string' ? rawItem.question.eventId.trim() : ''
+  const lastEventId = typeof rawItem.lastEventId === 'string' ? rawItem.lastEventId.trim() : ''
+  const askEvent = findLatestAskEvent(showResult?.events, qEventId || undefined)
+  const askEventId =
+    qEventId ||
+    (typeof askEvent?.id === 'string' ? askEvent.id.trim() : '') ||
+    lastEventId ||
+    `v${version}`
+
+  const fromDecisions = mapDecisionsToQuestions(rawItem.question?.decisions)
+  const fromShow = mapAskEventQuestions(askEvent?.data?.ask?.questions)
+  const questions = mergeQuestionDetails(fromDecisions, fromShow)
+
+  const askContext =
+    typeof askEvent?.data?.ask?.context === 'string' ? askEvent.data.ask.context : undefined
+  const questionText =
+    typeof rawItem.question?.text === 'string' ? rawItem.question.text : undefined
+  const description = typeof rawItem.description === 'string' ? rawItem.description : undefined
+
+  const context = buildItemContext({
+    askContext,
+    questionText,
+    description,
+    firstPrompt: questions[0]?.prompt
+  })
+
+  const updatedAt = toEpochMs(rawItem.updatedAt, toEpochMs(rawItem.lastActivityAt, nowMs))
+  const askedAt = toEpochMs(askEvent?.at, toEpochMs(rawItem.lastActivityAt, updatedAt))
+
+  const allLinks = [...(rawItem.links ?? []), ...(showResult?.item?.links ?? [])]
+  const externalLinks = extractExternalLinks(allLinks, [
+    context,
+    questionText ?? '',
+    description ?? ''
+  ])
+
+  const title =
+    typeof rawItem.title === 'string' && rawItem.title.trim()
+      ? rawItem.title.trim()
+      : `Item #${number}`
+
+  return {
+    uid,
+    number,
+    botId: bot.id,
+    botName: bot.name,
+    chatId,
+    title,
+    context,
+    questions,
+    externalLinks,
+    version,
+    askEventId,
+    askedAt,
+    updatedAt,
+    staleReplyWarning: null
+  }
+}
+
+export function sortInboxItems(items: readonly InboxItem[]): InboxItem[] {
+  return [...items].sort((a, b) => {
+    if (b.updatedAt !== a.updatedAt) {
+      return b.updatedAt - a.updatedAt
+    }
+    if (b.askedAt !== a.askedAt) {
+      return b.askedAt - a.askedAt
+    }
+    return b.number - a.number
+  })
+}
+
+export function formatReplySummary(input: SubmitReplyInput): string {
+  const nonEmptyAnswers = input.answers
+    .map((ans, index) => ({
+      questionNumber: index + 1,
+      prompt: ans.prompt.trim(),
+      labels: ans.selectedLabels.map((l) => l.trim()).filter(Boolean)
+    }))
+    .filter((ans) => ans.labels.length > 0)
+
+  const customText = input.customText?.trim() ?? ''
+
+  if (nonEmptyAnswers.length === 0 && !customText) {
+    throw new InboxRpcError('invalid_params', '请选择至少一个选项或填写自定义批复内容。')
+  }
+
+  let answerPart = ''
+  if (nonEmptyAnswers.length === 1 && input.answers.length <= 1) {
+    answerPart = nonEmptyAnswers[0].labels.join('、')
+  } else if (nonEmptyAnswers.length >= 1) {
+    answerPart = nonEmptyAnswers
+      .map(
+        (ans) => `Q${ans.questionNumber} (${ans.prompt || '问题'}): ${ans.labels.join('、')}`
+      )
+      .join('；')
+  }
+
+  if (answerPart && customText) {
+    return `${answerPart}\n补充说明：${customText}`
+  }
+  return answerPart || customText
+}
+
+export function buildOwnerReplyMessage(
+  item: { number: number; version: number; title: string },
+  input: SubmitReplyInput
+): string {
+  const summary = formatReplySummary(input)
+  return [
+    `[Needs You Inbox — Owner 批复 | Item #${item.number} (v${item.version})]`,
+    `标题：${item.title}`,
+    `批复内容：${summary}`,
+    '',
+    `（由 Owner 通过 Needs You Inbox 提交。请记录本决策，并将 Item #${item.number} 状态从 needs-you 推进为 in-progress 或按流程继续处理。）`
+  ].join('\n')
+}
+
+export function reconcileRepliedSnapshots(
+  items: readonly InboxItem[],
+  replied: RepliedSnapshotsMap,
+  nowMs: number,
+  options?: { preserveMissing?: boolean | ReadonlySet<string> }
+): { visibleItems: InboxItem[]; nextReplied: RepliedSnapshotsMap; changed: boolean } {
+  const rawByUid = new Map<string, InboxItem>()
+  for (const item of items) {
+    rawByUid.set(item.uid, item)
+  }
+
+  const nextReplied: RepliedSnapshotsMap = {}
+  let changed = false
+
+  for (const [uid, snap] of Object.entries(replied)) {
+    const live = rawByUid.get(uid)
+    if (!live) {
+      const shouldPreserve =
+        options?.preserveMissing === true
+          ? nowMs - snap.repliedAt < PENDING_ACK_TTL_MS
+          : options?.preserveMissing instanceof Set
+            ? options.preserveMissing.has(uid)
+            : false
+      if (shouldPreserve) {
+        nextReplied[uid] = snap
+        continue
+      }
+      changed = true
+      continue
+    }
+    if (live.version !== snap.version || live.askEventId !== snap.askEventId) {
+      changed = true
+      continue
+    }
+    nextReplied[uid] = snap
+  }
+
+  const visibleItems: InboxItem[] = []
+  for (const item of items) {
+    const snap = nextReplied[item.uid]
+    if (!snap) {
+      visibleItems.push(item)
+      continue
+    }
+    const elapsed = nowMs - snap.repliedAt
+    if (elapsed < PENDING_ACK_TTL_MS) {
+      continue
+    }
+    visibleItems.push({
+      ...item,
+      staleReplyWarning: STALE_REPLY_WARNING_TEXT
+    })
+  }
+
+  const capped = capRepliedSnapshots(nextReplied)
+  if (Object.keys(capped).length !== Object.keys(nextReplied).length) {
+    changed = true
+  }
+
+  return {
+    visibleItems: sortInboxItems(visibleItems),
+    nextReplied: capped,
+    changed
+  }
+}
+
+export function capRepliedSnapshots(replied: RepliedSnapshotsMap): RepliedSnapshotsMap {
+  const entries = Object.entries(replied)
+  if (entries.length <= MAX_REPLIED_SNAPSHOTS) {
+    return replied
+  }
+  entries.sort((a, b) => b[1].repliedAt - a[1].repliedAt)
+  return Object.fromEntries(entries.slice(0, MAX_REPLIED_SNAPSHOTS))
+}
+
+export function notificationKey(item: Pick<InboxItem, 'uid' | 'askEventId' | 'version'>): string {
+  return `${item.uid}:${item.askEventId || `v${item.version}`}`
+}
+
+export function pruneNotifiedKeys(map: NotifiedKeysMap): NotifiedKeysMap {
+  const entries = Object.entries(map)
+  if (entries.length <= MAX_NOTIFIED_KEYS) {
+    return map
+  }
+  entries.sort((a, b) => b[1] - a[1])
+  return Object.fromEntries(entries.slice(0, MAX_NOTIFIED_KEYS))
+}
+
+export function selectItemsToNotify(
+  visibleItems: readonly InboxItem[],
+  notifiedKeys: NotifiedKeysMap,
+  notificationsEnabled: boolean,
+  nowMs: number
+): { toNotify: InboxItem[]; nextNotified: NotifiedKeysMap; changed: boolean } {
+  if (!notificationsEnabled) {
+    return { toNotify: [], nextNotified: notifiedKeys, changed: false }
+  }
+  const nextNotified: NotifiedKeysMap = { ...notifiedKeys }
+  const toNotify: InboxItem[] = []
+  let changed = false
+
+  for (const item of visibleItems) {
+    if (item.staleReplyWarning) {
+      continue
+    }
+    const key = notificationKey(item)
+    if (typeof nextNotified[key] === 'number') {
+      continue
+    }
+    nextNotified[key] = nowMs
+    toNotify.push(item)
+    changed = true
+  }
+
+  const pruned = pruneNotifiedKeys(nextNotified)
+  return { toNotify, nextNotified: pruned, changed }
+}
+
+function shortPollReason(reason: string): string {
+  const singleLine = reason.replace(/\s+/g, ' ').trim()
+  return singleLine.length > 80 ? `${singleLine.slice(0, 77)}...` : singleLine
+}
+
+export function computeStatusBarState(snapshot: InboxSnapshot): StatusBarState {
+  const count = snapshot.items.length
+  const activeCount = snapshot.activePipelines?.length ?? 0
+  if (snapshot.pollError !== null) {
+    return {
+      id: STATUS_BAR_ITEM_ID,
+      text: count > 0 ? `Needs You: ${count} (!)` : 'Needs You: !',
+      icon: 'warning',
+      tone: 'danger',
+      tooltip: `Poll failed: ${shortPollReason(snapshot.pollError)}. Click to open & retry.`
+    }
+  }
+  if (count === 0) {
+    if (activeCount > 0) {
+      return {
+        id: STATUS_BAR_ITEM_ID,
+        text: `Needs You: 0 · ${activeCount} 运行中`,
+        icon: 'bell',
+        tone: 'neutral',
+        tooltip: `Needs You: 0 · 正在执行 ${activeCount} 条跨 Bot 链路`
+      }
+    }
+    return {
+      id: STATUS_BAR_ITEM_ID,
+      text: 'Needs You: 0',
+      icon: 'bell',
+      tone: 'neutral',
+      tooltip: '全员待命，暂无待拍板与在途任务'
+    }
+  }
+  const botNames = Array.from(new Set(snapshot.items.map((item) => item.botName)))
+  const activeSuffix = activeCount > 0 ? ` · Active Pipelines: ${activeCount}` : ''
+  return {
+    id: STATUS_BAR_ITEM_ID,
+    text: `Needs You: ${count}`,
+    icon: 'bell',
+    tone: count >= 5 ? 'danger' : 'warning',
+    tooltip: `Pending (${count}): ${botNames.join(', ')}${activeSuffix}`
+  }
+}
+
+export function truncateMarkdownSafe(
+  raw: string | null | undefined,
+  maxChars: number
+): string | null {
+  if (typeof raw !== 'string') {
+    return null
+  }
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return null
+  }
+  if (trimmed.length <= maxChars) {
+    return trimmed
+  }
+  const slice = trimmed.slice(0, Math.max(1, maxChars - 16))
+  const lastNewline = slice.lastIndexOf('\n')
+  let cut = lastNewline >= Math.floor(maxChars * 0.5) ? slice.slice(0, lastNewline) : slice
+  cut = cut.trimEnd()
+  const fenceMatches = cut.match(/^```/gm)
+  if (fenceMatches && fenceMatches.length % 2 === 1) {
+    cut = `${cut}\n\`\`\``
+  }
+  return `${cut}\n\n…`
+}
+
+export function extractRawWaitText(rawWait: unknown): string | null {
+  if (typeof rawWait === 'string') {
+    const trimmed = rawWait.trim()
+    return trimmed || null
+  }
+  if (rawWait && typeof rawWait === 'object' && !Array.isArray(rawWait)) {
+    const obj = rawWait as Record<string, unknown>
+    for (const key of ['text', 'note', 'reason', 'summary']) {
+      if (typeof obj[key] === 'string' && (obj[key] as string).trim()) {
+        return (obj[key] as string).trim()
+      }
+    }
+  }
+  return null
+}
+
+function truncateRelayChainForCache(chain: readonly RelayNode[] | undefined): RelayNode[] | undefined {
+  if (!chain) {
+    return undefined
+  }
+  return chain.map((node) => ({
+    ...node,
+    handoffSummary:
+      typeof node.handoffSummary === 'string' && node.handoffSummary.length > MAX_HANDOFF_SUMMARY_CHARS
+        ? `${node.handoffSummary.slice(0, MAX_HANDOFF_SUMMARY_CHARS - 3)}...`
+        : node.handoffSummary ?? null,
+    ...(node.assignmentSummary !== undefined
+      ? {
+          assignmentSummary:
+            typeof node.assignmentSummary === 'string'
+              ? truncateSingleLine(node.assignmentSummary, MAX_HANDOFF_SUMMARY_CHARS)
+              : null
+        }
+      : {}),
+    ...(node.outputMarkdown !== undefined
+      ? {
+          outputMarkdown: truncateMarkdownSafe(node.outputMarkdown, MAX_NODE_MARKDOWN_CHARS)
+        }
+      : {})
+  }))
+}
+
+export function truncateSnapshotForCache(snapshot: InboxSnapshot): InboxSnapshot {
+  const pipelines = (snapshot.activePipelines ?? []).slice(0, MAX_CACHED_PIPELINES).map((pipe) => ({
+    ...pipe,
+    relayChain: truncateRelayChainForCache(pipe.relayChain) ?? []
+  }))
+  const completed = (snapshot.completedPipelines ?? [])
+    .slice(0, MAX_COMPLETED_PIPELINES)
+    .map((pipe) => ({
+      ...pipe,
+      closeNote: truncateMarkdownSafe(pipe.closeNote, MAX_NODE_MARKDOWN_CHARS),
+      relayChain: truncateRelayChainForCache(pipe.relayChain) ?? []
+    }))
+  return {
+    ...snapshot,
+    items: snapshot.items.map((item) => ({
+      ...item,
+      context:
+        item.context.length > MAX_CACHED_CONTEXT_CHARS
+          ? (truncateMarkdownSafe(item.context, MAX_CACHED_CONTEXT_CHARS) ??
+            `${item.context.slice(0, MAX_CACHED_CONTEXT_CHARS - 3)}...`)
+          : item.context,
+      ...(item.relayChain ? { relayChain: truncateRelayChainForCache(item.relayChain) } : {})
+    })),
+    activePipelines: pipelines,
+    completedPipelines: completed,
+    partialWarnings: [...(snapshot.partialWarnings ?? [])]
+  }
+}
+
+const TASK_KEY_RE = /\[([A-Z][A-Z0-9_-]{1,39}-\d+)\]/
+const BRANCH_CATEGORY_PREFIX_RE = /^(?:feat|fix|bugfix|hotfix|chore|refactor|docs|test|release)\//i
+const TITLE_BOT_PREFIX_RE = /^([^:\uff1a]{1,24})[:\uff1a]\s*(.+)$/
+
+export function truncateSingleLine(raw: string, maxChars: number): string {
+  const collapsed = raw.replace(/\s+/g, ' ').trim()
+  if (!collapsed) {
+    return ''
+  }
+  if (collapsed.length <= maxChars) {
+    return collapsed
+  }
+  return maxChars > 3 ? `${collapsed.slice(0, maxChars - 3)}...` : collapsed.slice(0, maxChars)
+}
+
+export function extractTaskKey(...titles: ReadonlyArray<string | null | undefined>): string | null {
+  for (const rawTitle of titles) {
+    if (typeof rawTitle !== 'string' || !rawTitle) {
+      continue
+    }
+    const firstLine = rawTitle
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0)
+    if (!firstLine) {
+      continue
+    }
+    const match = TASK_KEY_RE.exec(firstLine.slice(0, 240))
+    if (match?.[1]) {
+      return match[1]
+    }
+  }
+  return null
+}
+
+export function extractBranchTaskKey(rawBranch: string | null | undefined): string | null {
+  if (typeof rawBranch !== 'string' || !rawBranch.trim()) {
+    return null
+  }
+  let cleaned = rawBranch.trim().replace(/^refs\/heads\//, '')
+  const bracketed = extractTaskKey(cleaned)
+  if (bracketed) {
+    return bracketed
+  }
+  if (BRANCH_CATEGORY_PREFIX_RE.test(cleaned)) {
+    cleaned = cleaned.replace(BRANCH_CATEGORY_PREFIX_RE, '')
+  } else {
+    const slashIdx = cleaned.indexOf('/')
+    if (slashIdx > 0) {
+      const rest = cleaned.slice(slashIdx + 1)
+      cleaned = BRANCH_CATEGORY_PREFIX_RE.test(rest)
+        ? rest.replace(BRANCH_CATEGORY_PREFIX_RE, '')
+        : rest
+    }
+  }
+  const orcaTaskMatch = /^task-([a-z][a-z0-9]*(?:-[a-z0-9]+)*-\d+)$/i.exec(cleaned)
+  if (orcaTaskMatch?.[1]) {
+    return orcaTaskMatch[1].toUpperCase()
+  }
+  const upperTicketMatch = /^([A-Z][A-Z0-9_]{1,39}-\d+)(?:$|[/_-])/.exec(cleaned)
+  if (upperTicketMatch?.[1]) {
+    return upperTicketMatch[1]
+  }
+  return null
+}
+
+export function extractTaskNamespace(taskKey: string | null | undefined): string | null {
+  if (typeof taskKey !== 'string' || !taskKey.trim()) {
+    return null
+  }
+  const match = /^([A-Z][A-Z0-9_]*)-/.exec(taskKey.trim())
+  return match?.[1] ?? null
+}
+
+export function parseTitleBotPrefix(
+  title: string,
+  botsByNameLower: ReadonlyMap<string, RawBotSummary>
+): { bot: RawBotSummary | null; cleanTitle: string } {
+  const trimmed = title.trim()
+  const match = TITLE_BOT_PREFIX_RE.exec(trimmed)
+  if (!match) {
+    return { bot: null, cleanTitle: trimmed }
+  }
+  const prefix = match[1].trim().toLowerCase()
+  const rest = match[2].trim()
+  const matched = botsByNameLower.get(prefix) ?? null
+  if (!matched || !rest) {
+    return { bot: null, cleanTitle: trimmed }
+  }
+  return { bot: matched, cleanTitle: rest }
+}
+
+export function cleanPipelineTitle(
+  rawTitle: string,
+  taskKey: string | null,
+  botsByNameLower: ReadonlyMap<string, RawBotSummary>
+): string {
+  const { cleanTitle } = parseTitleBotPrefix(rawTitle, botsByNameLower)
+  let result = cleanTitle
+  if (taskKey) {
+    const keyTag = `[${taskKey}]`
+    if (result.startsWith(keyTag)) {
+      const stripped = result.slice(keyTag.length).trim()
+      if (stripped) {
+        result = stripped
+      }
+    }
+  }
+  return result || rawTitle.trim()
+}
+
+export function extractPipelineKey(params: {
+  taskKey?: string | null
+  threadId?: string | null
+  botId: string
+  chatId?: string | null
+  fallbackId?: string | null
+}): string {
+  if (params.taskKey) {
+    return `task:${params.taskKey}`
+  }
+  const cleanThread = typeof params.threadId === 'string' ? params.threadId.trim() : ''
+  if (cleanThread) {
+    return `thread:${cleanThread}`
+  }
+  const cleanChat =
+    typeof params.chatId === 'string' && params.chatId.trim()
+      ? normalizeChatId(params.chatId)
+      : ''
+  const suffix = cleanChat || (typeof params.fallbackId === 'string' && params.fallbackId.trim()) || 'home'
+  return `chat:${params.botId}:${suffix}`
+}
+
+type ActorRef = {
+  roleKind: 'owner' | 'bot'
+  botId: string | null
+  displayName: string
+  chatId: string | null
+}
+
+export type NormalizedDispatchEvent = {
+  id: string
+  type: string
+  sequence: number
+  timestamp: number
+  threadId: string | null
+  taskKey: string | null
+  fromChatId: string | null
+  toChatId: string | null
+  fromActor: ActorRef | null
+  toActor: ActorRef | null
+  subject: string | null
+  bodyMarkdown: string | null
+  summary: string | null
+  links: InboxExternalLink[]
+}
+
+export type ChatLookupEntry = {
+  botId: string
+  botName: string
+  chat: RawBotChat
+}
+
+function normalizeMessagePayload(rawPayload: unknown): Record<string, unknown> | null {
+  if (!rawPayload) {
+    return null
+  }
+  if (typeof rawPayload === 'string') {
+    const trimmed = rawPayload.trim()
+    if (!trimmed.startsWith('{')) {
+      return null
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null
+    } catch {
+      return null
+    }
+  }
+  if (typeof rawPayload === 'object' && !Array.isArray(rawPayload)) {
+    return rawPayload as Record<string, unknown>
+  }
+  return null
+}
+
+const NON_BOT_PLACEHOLDERS = new Set(['your owner', 'my owner'])
+
+function isNonBotPlaceholder(raw: string): boolean {
+  const normalized = raw.trim().replace(/\s+/g, ' ').toLowerCase()
+  return NON_BOT_PLACEHOLDERS.has(normalized)
+}
+
+function stripHandlePrefix(handle: string): string {
+  return handle
+    .trim()
+    .replace(/^dispatch:/, '')
+    .replace(/^orca_session_id:/, '')
+    .replace(/^chat:/, '')
+}
+
+function extractChatIdFromHandle(
+  rawHandle: unknown,
+  explicitChatId: string | null,
+  chatLookup: ReadonlyMap<string, ChatLookupEntry>
+): string | null {
+  if (explicitChatId) {
+    return explicitChatId
+  }
+  const handle = typeof rawHandle === 'string' ? rawHandle.trim() : ''
+  if (!handle) {
+    return null
+  }
+  const withoutDispatch = handle.replace(/^dispatch:/, '')
+  if (withoutDispatch.startsWith('orca_session_id:') || withoutDispatch.startsWith('chat:')) {
+    const clean = stripHandlePrefix(handle)
+    return clean || null
+  }
+  const clean = stripHandlePrefix(handle)
+  if (clean && chatLookup.has(clean)) {
+    return clean
+  }
+  return null
+}
+
+function resolveActor(
+  rawHandle: unknown,
+  hintName: string | null,
+  explicitChatId: string | null,
+  botsById: ReadonlyMap<string, RawBotSummary>,
+  botsByNameLower: ReadonlyMap<string, RawBotSummary>,
+  chatLookup: ReadonlyMap<string, ChatLookupEntry>
+): ActorRef | null {
+  const handle = typeof rawHandle === 'string' ? rawHandle.trim() : ''
+  const cleanHandle = handle ? stripHandlePrefix(handle) : ''
+  const lowerHandle = handle.toLowerCase()
+
+  if (cleanHandle && isNonBotPlaceholder(cleanHandle)) {
+    return null
+  }
+
+  if (lowerHandle === 'owner' || lowerHandle === 'user' || lowerHandle === 'human' || lowerHandle === '你') {
+    return { roleKind: 'owner', botId: null, displayName: '你', chatId: null }
+  }
+
+  if (handle.startsWith('orca:') || handle.startsWith('run:')) {
+    return null
+  }
+
+  const chatId = extractChatIdFromHandle(rawHandle, explicitChatId, chatLookup)
+
+  if (chatId) {
+    const chatHit = chatLookup.get(chatId)
+    if (chatHit) {
+      return {
+        roleKind: 'bot',
+        botId: chatHit.botId,
+        displayName: truncateSingleLine(chatHit.botName, MAX_DISPLAY_NAME_CHARS),
+        chatId
+      }
+    }
+  }
+
+  if (handle.startsWith('bot:')) {
+    const botSelector = handle.slice(4).trim()
+    if (!botSelector || isNonBotPlaceholder(botSelector)) {
+      return null
+    }
+    const matched = botsById.get(botSelector) ?? botsByNameLower.get(botSelector.toLowerCase())
+    if (matched) {
+      return {
+        roleKind: 'bot',
+        botId: matched.id,
+        displayName: truncateSingleLine(matched.name, MAX_DISPLAY_NAME_CHARS),
+        chatId
+      }
+    }
+    return {
+      roleKind: 'bot',
+      botId: botSelector,
+      displayName: truncateSingleLine(botSelector, MAX_DISPLAY_NAME_CHARS),
+      chatId
+    }
+  }
+
+  const directBot = botsById.get(cleanHandle) ?? botsByNameLower.get(cleanHandle.toLowerCase())
+  if (directBot) {
+    return {
+      roleKind: 'bot',
+      botId: directBot.id,
+      displayName: truncateSingleLine(directBot.name, MAX_DISPLAY_NAME_CHARS),
+      chatId: chatId && chatId !== cleanHandle ? chatId : null
+    }
+  }
+
+  if (hintName) {
+    const cleanHint = hintName.trim()
+    if (!cleanHint || isNonBotPlaceholder(cleanHint)) {
+      return null
+    }
+    const lowerHint = cleanHint.toLowerCase()
+    if (lowerHint === 'owner' || lowerHint === 'user' || lowerHint === 'human' || cleanHint === '你') {
+      return { roleKind: 'owner', botId: null, displayName: '你', chatId: null }
+    }
+    const hintedBot = botsById.get(cleanHint) ?? botsByNameLower.get(lowerHint)
+    if (hintedBot) {
+      return {
+        roleKind: 'bot',
+        botId: hintedBot.id,
+        displayName: truncateSingleLine(hintedBot.name, MAX_DISPLAY_NAME_CHARS),
+        chatId
+      }
+    }
+    return {
+      roleKind: 'bot',
+      botId: cleanHint,
+      displayName: truncateSingleLine(cleanHint, MAX_DISPLAY_NAME_CHARS),
+      chatId
+    }
+  }
+
+  return null
+}
+
+export function extractOrchestrationRecords(
+  rawMessages: readonly RawOrchestrationMessage[],
+  bots: readonly RawBotSummary[],
+  chatLookup: ReadonlyMap<string, ChatLookupEntry>,
+  nowMs: number
+): NormalizedDispatchEvent[] {
+  const botsById = new Map(bots.map((b) => [b.id, b]))
+  const botsByNameLower = new Map(bots.map((b) => [b.name.trim().toLowerCase(), b]))
+  const events: NormalizedDispatchEvent[] = []
+
+  for (let i = 0; i < rawMessages.length; i++) {
+    const msg = rawMessages[i]
+    if (!msg || typeof msg !== 'object') {
+      continue
+    }
+    const id = typeof msg.id === 'string' && msg.id.trim() ? msg.id.trim() : `msg_${i}`
+    const type = typeof msg.type === 'string' && msg.type.trim() ? msg.type.trim() : 'status'
+    const subject = typeof msg.subject === 'string' ? msg.subject : ''
+    const body = typeof msg.body === 'string' ? msg.body : ''
+    const payloadObj = normalizeMessagePayload(msg.payload)
+    const botReq =
+      payloadObj?.botRequest && typeof payloadObj.botRequest === 'object'
+        ? (payloadObj.botRequest as Record<string, unknown>)
+        : null
+    const botAns =
+      payloadObj?.botAnswer && typeof payloadObj.botAnswer === 'object'
+        ? (payloadObj.botAnswer as Record<string, unknown>)
+        : null
+
+    const fromHint =
+      typeof botReq?.from === 'string' && botReq.from.trim()
+        ? botReq.from
+        : typeof botAns?.from === 'string' && botAns.from.trim()
+          ? botAns.from
+          : null
+
+    const rawThread =
+      typeof msg.thread_id === 'string' && msg.thread_id.trim()
+        ? msg.thread_id.trim()
+        : typeof msg.threadId === 'string' && msg.threadId.trim()
+          ? msg.threadId.trim()
+          : typeof payloadObj?.threadId === 'string' && payloadObj.threadId.trim()
+            ? payloadObj.threadId.trim()
+            : typeof payloadObj?.requestId === 'string' && payloadObj.requestId.trim()
+              ? payloadObj.requestId.trim()
+              : null
+
+    const rawFromHandle = msg.from_handle ?? msg.from
+    const rawToHandle = msg.to_handle ?? msg.to
+    const explicitChatId =
+      typeof msg.chatId === 'string' && msg.chatId.trim() ? normalizeChatId(msg.chatId) : null
+    const fromChatId = extractChatIdFromHandle(rawFromHandle, null, chatLookup)
+    const toChatId = extractChatIdFromHandle(rawToHandle, explicitChatId, chatLookup)
+
+    const fromActor = resolveActor(
+      rawFromHandle,
+      fromHint,
+      null,
+      botsById,
+      botsByNameLower,
+      chatLookup
+    )
+    const toActor = resolveActor(
+      rawToHandle,
+      null,
+      explicitChatId,
+      botsById,
+      botsByNameLower,
+      chatLookup
+    )
+
+    const timestamp = toEpochMs(
+      msg.created_at ?? msg.timestamp ?? msg.createdAt ?? msg.delivered_at,
+      nowMs
+    )
+    const sequence =
+      typeof msg.sequence === 'number' && Number.isFinite(msg.sequence) ? msg.sequence : i
+
+    // Strictly extract taskKey from structured subject line ONLY; never scan message.body prose.
+    const taskKey = extractTaskKey(subject)
+    const cleanSubject = subject
+      .replace(/^\[[A-Z][A-Z0-9_-]{1,39}-\d+\]\s*/, '')
+      .trim()
+    const summaryText = truncateSingleLine(body || cleanSubject || subject, MAX_HANDOFF_SUMMARY_CHARS)
+    const bodyMarkdown = body.trim() || null
+    const links = extractExternalLinks(undefined, [subject, body])
+
+    events.push({
+      id,
+      type,
+      sequence,
+      timestamp,
+      threadId: rawThread,
+      taskKey,
+      fromChatId,
+      toChatId,
+      fromActor,
+      toActor,
+      subject: cleanSubject || subject.trim() || null,
+      bodyMarkdown,
+      summary: summaryText || null,
+      links
+    })
+  }
+
+  events.sort((a, b) => {
+    if (a.timestamp !== b.timestamp) {
+      return a.timestamp - b.timestamp
+    }
+    return a.sequence - b.sequence
+  })
+  return events
+}
+
+export type WorktreePodRecord = {
+  pod: WorkerPod
+  botId: string | null
+  botName: string | null
+  taskKey: string | null
+  parentChatId: string | null
+  agentChatId: string | null
+  linkedItemNumbers: number[]
+  linkedItemUids: string[]
+}
+
+function mapAgentStateToPodStatus(rawState: unknown): WorkerPodStatus | null {
+  if (rawState === 'working' || rawState === 'running') {
+    return 'running'
+  }
+  if (rawState === 'blocked') {
+    return 'blocked'
+  }
+  if (rawState === 'waiting') {
+    return 'waiting'
+  }
+  return null
+}
+
+function normalizeWorkspaceKind(rawKind: unknown): WorkerWorkspaceKind {
+  return rawKind === 'folder-workspace' || rawKind === 'folder' ? 'folder-workspace' : 'worktree'
+}
+
+function extractChatIdFromPaneKey(rawPaneKey: unknown): string | null {
+  if (typeof rawPaneKey !== 'string') {
+    return null
+  }
+  const trimmed = rawPaneKey.trim()
+  if (!trimmed) {
+    return null
+  }
+  const match = /^structured-agent-session-([^:]+)/.exec(trimmed)
+  if (match?.[1]) {
+    return match[1]
+  }
+  return null
+}
+
+function extractLinkedItems(rawEntry: RawWorktreeEntry): { numbers: number[]; uids: string[] } {
+  const numbers: number[] = []
+  const uids: string[] = []
+  const addFromObj = (val: unknown): void => {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      numbers.push(val)
+      return
+    }
+    if (typeof val === 'string' && val.trim()) {
+      const n = Number(val.trim())
+      if (Number.isFinite(n)) {
+        numbers.push(n)
+      } else {
+        uids.push(val.trim())
+      }
+      return
+    }
+    if (val && typeof val === 'object') {
+      const obj = val as Record<string, unknown>
+      if (typeof obj.number === 'number' && Number.isFinite(obj.number)) {
+        numbers.push(obj.number)
+      }
+      if (typeof obj.uid === 'string' && obj.uid.trim()) {
+        uids.push(obj.uid.trim())
+      }
+    }
+  }
+
+  if (Array.isArray(rawEntry.linkedItems)) {
+    for (const item of rawEntry.linkedItems) {
+      addFromObj(item)
+    }
+  }
+  addFromObj(rawEntry.linkedIssue)
+  return { numbers, uids }
+}
+
+function extractAgentPromptSummary(rawPrompt: unknown): string {
+  if (typeof rawPrompt !== 'string') {
+    return ''
+  }
+  const trimmed = rawPrompt.trim()
+  if (!trimmed) {
+    return ''
+  }
+  const taskMarker = '=== TASK ==='
+  const markerIdx = trimmed.indexOf(taskMarker)
+  const candidateBlock =
+    markerIdx >= 0 ? trimmed.slice(markerIdx + taskMarker.length).trim() : trimmed
+  if (!candidateBlock) {
+    return ''
+  }
+  const firstMeaningfulLine = candidateBlock
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^#+\s*/, '').trim())
+    .find((line) => line.length > 0 && line !== '---')
+  return firstMeaningfulLine ?? candidateBlock.replace(/^#+\s*/, '').trim()
+}
+
+type NormalizedTerminalEntry = {
+  handle: string
+  recordedPaneKey: string | null
+  worktreeId: string | null
+  orphaned: boolean
+}
+
+function normalizeTerminalEntries(rawTerminals: readonly RawTerminalEntry[]): NormalizedTerminalEntry[] {
+  const active: NormalizedTerminalEntry[] = []
+  const orphaned: NormalizedTerminalEntry[] = []
+  for (const raw of rawTerminals) {
+    if (!raw || typeof raw !== 'object') {
+      continue
+    }
+    const handle = typeof raw.handle === 'string' ? raw.handle.trim() : ''
+    if (!handle) {
+      continue
+    }
+    if (raw.connected === false) {
+      continue
+    }
+    const hostId =
+      typeof raw.executionHostId === 'string' && raw.executionHostId.trim()
+        ? raw.executionHostId.trim()
+        : 'local'
+    if (hostId !== 'local') {
+      continue
+    }
+    const recordedPaneKey =
+      typeof raw.recordedPaneKey === 'string' && raw.recordedPaneKey.trim()
+        ? raw.recordedPaneKey.trim()
+        : null
+    const worktreeId =
+      typeof raw.worktreeId === 'string' && raw.worktreeId.trim() ? raw.worktreeId.trim() : null
+    const isOrphaned = raw.orphaned === true
+    const entry: NormalizedTerminalEntry = {
+      handle,
+      recordedPaneKey,
+      worktreeId,
+      orphaned: isOrphaned
+    }
+    if (isOrphaned) {
+      orphaned.push(entry)
+    } else {
+      active.push(entry)
+    }
+  }
+  const ordered = [...active, ...orphaned]
+  const seenHandles = new Set<string>()
+  return ordered.filter((entry) => {
+    if (seenHandles.has(entry.handle)) {
+      return false
+    }
+    seenHandles.add(entry.handle)
+    return true
+  })
+}
+
+export function normalizeLocalWorktrees(
+  rawWorktrees: readonly RawWorktreeEntry[],
+  bots: readonly RawBotSummary[],
+  nowMs: number,
+  rawTerminals: readonly RawTerminalEntry[] = []
+): WorktreePodRecord[] {
+  const botsById = new Map(bots.map((b) => [b.id, b]))
+  const botsByNameLower = new Map(bots.map((b) => [b.name.trim().toLowerCase(), b]))
+  const validTerminals = normalizeTerminalEntries(rawTerminals)
+  const claimedTerminalHandles = new Set<string>()
+
+  type PendingPodDraft = {
+    wIdx: number
+    aIdx: number
+    paneKey: string | null
+    terminalHandle: string | null
+    status: WorkerPodStatus
+    agentName: string
+    branch: string | null
+    taskSummary: string
+    startedAt: number
+    worktreeId: string | null
+    workspaceKind: WorkerWorkspaceKind
+    hostId: string
+    botId: string | null
+    botName: string | null
+    taskKey: string | null
+    parentChatId: string | null
+    agentChatId: string | null
+    linkedItemNumbers: number[]
+    linkedItemUids: string[]
+  }
+
+  const drafts: PendingPodDraft[] = []
+
+  for (let wIdx = 0; wIdx < rawWorktrees.length; wIdx++) {
+    const entry = rawWorktrees[wIdx]
+    if (!entry || typeof entry !== 'object') {
+      continue
+    }
+    const hostId =
+      typeof entry.hostId === 'string' && entry.hostId.trim() ? entry.hostId.trim() : 'local'
+    if (hostId !== 'local') {
+      continue
+    }
+    if (entry.isArchived === true || entry.botHome === true) {
+      continue
+    }
+
+    const agents = Array.isArray(entry.agents) ? entry.agents : []
+    const workspaceKind = normalizeWorkspaceKind(entry.workspaceKind)
+    const worktreeId =
+      typeof entry.worktreeId === 'string' && entry.worktreeId.trim()
+        ? entry.worktreeId.trim()
+        : null
+    const rawBranch =
+      typeof entry.branch === 'string' && entry.branch.trim()
+        ? entry.branch.trim().replace(/^refs\/heads\//, '')
+        : ''
+    const branch = rawBranch ? truncateSingleLine(rawBranch, MAX_BRANCH_CHARS) : null
+
+    const rawBot = typeof entry.bot === 'string' ? entry.bot.trim() : ''
+    const matchedBot = rawBot
+      ? botsById.get(rawBot) ?? botsByNameLower.get(rawBot.toLowerCase()) ?? null
+      : null
+    const botId = matchedBot?.id ?? (rawBot || null)
+    const botName = matchedBot?.name ?? (rawBot || null)
+    const linked = extractLinkedItems(entry)
+    const entryDisplayName =
+      typeof entry.displayName === 'string' ? entry.displayName.trim() : ''
+    const entryPreview = typeof entry.preview === 'string' ? entry.preview.trim() : ''
+
+    for (let aIdx = 0; aIdx < agents.length; aIdx++) {
+      const agent = agents[aIdx]
+      if (!agent || typeof agent !== 'object') {
+        continue
+      }
+      const podStatus = mapAgentStateToPodStatus(agent.state)
+      if (!podStatus) {
+        continue
+      }
+
+      const paneKey =
+        typeof agent.paneKey === 'string' && agent.paneKey.trim() ? agent.paneKey.trim() : null
+
+      const agentName = truncateSingleLine(
+        (typeof agent.agentType === 'string' && agent.agentType.trim()) ||
+          (typeof agent.displayName === 'string' && agent.displayName.trim()) ||
+          'worker',
+        MAX_DISPLAY_NAME_CHARS
+      )
+
+      const conversationName =
+        typeof agent.conversationName === 'string' ? agent.conversationName.trim() : ''
+      const promptSummary = extractAgentPromptSummary(agent.prompt)
+      const summaryCandidate =
+        (typeof agent.taskTitle === 'string' && agent.taskTitle.trim()) ||
+        conversationName ||
+        (typeof agent.lastAsked === 'string' && agent.lastAsked.trim()) ||
+        (typeof agent.displayName === 'string' && agent.displayName.trim()) ||
+        promptSummary ||
+        (typeof agent.preview === 'string' && agent.preview.trim()) ||
+        entryPreview ||
+        entryDisplayName ||
+        '运行中'
+      const taskSummary = truncateSingleLine(summaryCandidate, MAX_WORKER_TASK_SUMMARY_CHARS)
+
+      const startedAt = toEpochMs(
+        agent.stateStartedAt,
+        toEpochMs(entry.lastActivityAt, nowMs)
+      )
+
+      // Strictly extract taskKey from structured title fields or branch name ONLY; never scan agent.prompt body.
+      const taskKey =
+        extractTaskKey(
+          typeof agent.taskTitle === 'string' ? agent.taskTitle : '',
+          conversationName,
+          entryDisplayName
+        ) ?? extractBranchTaskKey(rawBranch)
+      const parentChatId = extractChatIdFromPaneKey(agent.parentPaneKey)
+      const agentChatId =
+        typeof agent.orcaSessionId === 'string' && agent.orcaSessionId.trim()
+          ? normalizeChatId(agent.orcaSessionId)
+          : extractChatIdFromPaneKey(agent.paneKey)
+
+      drafts.push({
+        wIdx,
+        aIdx,
+        paneKey,
+        terminalHandle: null,
+        status: podStatus,
+        agentName,
+        branch,
+        taskSummary,
+        startedAt,
+        worktreeId,
+        workspaceKind,
+        hostId,
+        botId,
+        botName,
+        taskKey,
+        parentChatId,
+        agentChatId,
+        linkedItemNumbers: linked.numbers,
+        linkedItemUids: linked.uids
+      })
+    }
+  }
+
+  // Pass 1: Bind terminal handles by exact recordedPaneKey === agent.paneKey
+  for (const draft of drafts) {
+    if (!draft.paneKey) {
+      continue
+    }
+    const exactMatch = validTerminals.find(
+      (t) => !claimedTerminalHandles.has(t.handle) && t.recordedPaneKey === draft.paneKey
+    )
+    if (exactMatch) {
+      claimedTerminalHandles.add(exactMatch.handle)
+      draft.terminalHandle = exactMatch.handle
+    }
+  }
+
+  // Pass 2: Fallback bind by exact worktreeId only when unambiguous
+  // (1 unbound agent and 1 unclaimed valid terminal in that worktreeId)
+  const unboundDraftsByWorktreeId = new Map<string, PendingPodDraft[]>()
+  for (const draft of drafts) {
+    if (draft.terminalHandle || !draft.worktreeId) {
+      continue
+    }
+    const list = unboundDraftsByWorktreeId.get(draft.worktreeId) ?? []
+    list.push(draft)
+    unboundDraftsByWorktreeId.set(draft.worktreeId, list)
+  }
+
+  const unclaimedTerminalsByWorktreeId = new Map<string, NormalizedTerminalEntry[]>()
+  for (const term of validTerminals) {
+    if (claimedTerminalHandles.has(term.handle) || !term.worktreeId) {
+      continue
+    }
+    const list = unclaimedTerminalsByWorktreeId.get(term.worktreeId) ?? []
+    list.push(term)
+    unclaimedTerminalsByWorktreeId.set(term.worktreeId, list)
+  }
+
+  for (const [wtId, unboundDrafts] of unboundDraftsByWorktreeId.entries()) {
+    const unclaimedTerms = unclaimedTerminalsByWorktreeId.get(wtId) ?? []
+    if (unboundDrafts.length === 1 && unclaimedTerms.length === 1) {
+      const chosen = unclaimedTerms[0]
+      claimedTerminalHandles.add(chosen.handle)
+      unboundDrafts[0].terminalHandle = chosen.handle
+    }
+  }
+
+  return drafts.map((draft) => {
+    const podId =
+      draft.terminalHandle ||
+      draft.paneKey ||
+      (draft.worktreeId ? `${draft.worktreeId}:${draft.aIdx}` : `pod:${draft.wIdx}:${draft.aIdx}`)
+    return {
+      pod: {
+        podId,
+        status: draft.status,
+        agentName: draft.agentName,
+        branch: draft.branch,
+        taskSummary: draft.taskSummary,
+        startedAt: draft.startedAt,
+        terminalHandle: draft.terminalHandle,
+        worktreeId: draft.worktreeId,
+        workspaceKind: draft.workspaceKind,
+        hostId: draft.hostId
+      },
+      botId: draft.botId,
+      botName: draft.botName,
+      taskKey: draft.taskKey,
+      parentChatId: draft.parentChatId,
+      agentChatId: draft.agentChatId,
+      linkedItemNumbers: draft.linkedItemNumbers,
+      linkedItemUids: draft.linkedItemUids
+    }
+  })
+}
+
+export type BotHomeWorkingSignal = {
+  signalKey: string
+  botId: string
+  botName: string
+  chatId: string | null
+  isHomeChat: boolean
+  taskKey: string | null
+  questionSummary: string
+  latestReply: string | null
+  startedAt: number
+  updatedAt: number
+}
+
+function cleanSystemPromptText(raw: unknown): string {
+  if (typeof raw !== 'string') {
+    return ''
+  }
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return ''
+  }
+  if (/^[-─═]{2,}\s*From:\s*ORCA:/i.test(trimmed) || /^From:\s*ORCA:ITEMS\b/i.test(trimmed)) {
+    return ''
+  }
+  return trimmed
+}
+
+export function extractBotHomeWorkingSignals(
+  rawWorktrees: readonly RawWorktreeEntry[],
+  bots: readonly RawBotSummary[],
+  chatLookup: ReadonlyMap<string, ChatLookupEntry>,
+  nowMs: number
+): BotHomeWorkingSignal[] {
+  const botsById = new Map(bots.map((b) => [b.id, b]))
+  const botsByNameLower = new Map(bots.map((b) => [b.name.trim().toLowerCase(), b]))
+  const signals: BotHomeWorkingSignal[] = []
+  const seenKeys = new Set<string>()
+
+  for (let wIdx = 0; wIdx < rawWorktrees.length; wIdx++) {
+    const entry = rawWorktrees[wIdx]
+    if (!entry || typeof entry !== 'object') {
+      continue
+    }
+    const hostId =
+      typeof entry.hostId === 'string' && entry.hostId.trim() ? entry.hostId.trim() : 'local'
+    if (hostId !== 'local' || entry.isArchived === true || entry.botHome !== true) {
+      continue
+    }
+    const rawBot = typeof entry.bot === 'string' ? entry.bot.trim() : ''
+    const matchedFromEntry = rawBot
+      ? botsById.get(rawBot) ?? botsByNameLower.get(rawBot.toLowerCase()) ?? null
+      : null
+    const entryDisplayName =
+      typeof entry.displayName === 'string' ? entry.displayName.trim() : ''
+    const agents = Array.isArray(entry.agents) ? entry.agents : []
+
+    for (let aIdx = 0; aIdx < agents.length; aIdx++) {
+      const agent = agents[aIdx]
+      if (!agent || typeof agent !== 'object') {
+        continue
+      }
+      if (agent.state !== 'working' && agent.state !== 'running') {
+        continue
+      }
+      const chatId =
+        typeof agent.orcaSessionId === 'string' && agent.orcaSessionId.trim()
+          ? normalizeChatId(agent.orcaSessionId)
+          : extractChatIdFromPaneKey(agent.paneKey)
+      const chatHit = chatId ? chatLookup.get(chatId) ?? null : null
+      const botId = matchedFromEntry?.id ?? chatHit?.botId ?? (rawBot || null)
+      const botName = matchedFromEntry?.name ?? chatHit?.botName ?? (rawBot || null)
+      if (!botId || !botName) {
+        continue
+      }
+      const chat = chatHit?.chat
+      const isHomeChat = chat?.home === true
+      const conversationName =
+        typeof agent.conversationName === 'string' ? agent.conversationName.trim() : ''
+      const taskTitle = typeof agent.taskTitle === 'string' ? agent.taskTitle.trim() : ''
+      const chatTitle =
+        !isHomeChat && typeof chat?.title === 'string' ? chat.title.trim() : ''
+
+      const taskKey = extractTaskKey(taskTitle, conversationName, chatTitle, entryDisplayName)
+
+      const promptSummary = cleanSystemPromptText(extractAgentPromptSummary(agent.prompt))
+      const questionCandidate =
+        cleanSystemPromptText(chat?.lastAsked) ||
+        cleanSystemPromptText(agent.lastAsked) ||
+        promptSummary ||
+        cleanSystemPromptText(taskTitle) ||
+        cleanSystemPromptText(conversationName) ||
+        cleanSystemPromptText(chatTitle) ||
+        '正在对话处理中'
+      const questionSummary = truncateSingleLine(questionCandidate, MAX_HANDOFF_SUMMARY_CHARS)
+
+      const latestReply =
+        (typeof chat?.lastSaid === 'string' && chat.lastSaid.trim()
+          ? chat.lastSaid.trim()
+          : null) ||
+        (typeof agent.lastAssistantMessage === 'string' && agent.lastAssistantMessage.trim()
+          ? agent.lastAssistantMessage.trim()
+          : null)
+
+      const startedAt = toEpochMs(
+        agent.stateStartedAt,
+        toEpochMs(entry.lastActivityAt, nowMs)
+      )
+      const updatedAt = Math.max(
+        startedAt,
+        toEpochMs(agent.updatedAt, 0),
+        toEpochMs(chat?.lastActivityAt, 0)
+      )
+
+      const dedupeKey = `${botId}:${chatId ?? `${wIdx}:${aIdx}`}`
+      if (seenKeys.has(dedupeKey)) {
+        continue
+      }
+      seenKeys.add(dedupeKey)
+
+      signals.push({
+        signalKey: dedupeKey,
+        botId,
+        botName,
+        chatId,
+        isHomeChat,
+        taskKey,
+        questionSummary,
+        latestReply,
+        startedAt,
+        updatedAt
+      })
+    }
+  }
+  return signals
+}
+
+type HopDraft = {
+  roleKind: 'owner' | 'bot'
+  botId: string | null
+  displayName: string
+  round: number
+  chatId: string | null
+  handedOffAt: number | null
+  handoffSummary: string | null
+  incomingSubject: string | null
+  outgoingMarkdown: string | null
+  links: InboxExternalLink[]
+}
+
+function sameActor(a: HopDraft | ActorRef, b: ActorRef): boolean {
+  if (a.roleKind !== b.roleKind) {
+    return false
+  }
+  if (a.roleKind === 'owner') {
+    return true
+  }
+  return (a.botId ?? a.displayName) === (b.botId ?? b.displayName)
+}
+
+function mergeLinks(
+  existing: readonly InboxExternalLink[],
+  incoming: readonly InboxExternalLink[]
+): InboxExternalLink[] {
+  if (incoming.length === 0) {
+    return [...existing]
+  }
+  const seen = new Map<string, InboxExternalLink>()
+  for (const link of existing) {
+    seen.set(link.url, link)
+  }
+  for (const link of incoming) {
+    if (!seen.has(link.url)) {
+      seen.set(link.url, link)
+    }
+  }
+  return Array.from(seen.values())
+}
+
+export function buildRelayChain(params: {
+  currentBot: { id: string; name: string }
+  currentChatId: string | null
+  isWaitingOwner: boolean
+  isTailWorking?: boolean
+  terminalStatus?: CompletedPipelineStatus | null
+  askedAt?: number | null
+  updatedAt: number
+  events: readonly NormalizedDispatchEvent[]
+  titleCandidates: readonly string[]
+  botsByNameLower: ReadonlyMap<string, RawBotSummary>
+  openChatIdsByBotId: ReadonlyMap<string, ReadonlySet<string>>
+  fetchedChatsBotIds: ReadonlySet<string>
+  currentSummary?: string | null
+  currentAssignmentSummary?: string | null
+  currentOutputMarkdown?: string | null
+  currentWaitingNote?: string | null
+  chatLookup?: ReadonlyMap<string, ChatLookupEntry>
+  itemsByChatId?: ReadonlyMap<string, RawBotItem>
+  itemsByBotTaskKey?: ReadonlyMap<string, RawBotItem>
+  taskKey?: string | null
+  podRecords?: readonly WorktreePodRecord[]
+  workingChatIds?: ReadonlySet<string>
+  workingBotIds?: ReadonlySet<string>
+}): RelayNode[] {
+  const hops: HopDraft[] = []
+  const roundsByActor = new Map<string, number>()
+
+  const pushOrRefreshHop = (
+    actor: ActorRef,
+    meta: {
+      handedOffAt?: number | null
+      handoffSummary?: string | null
+      incomingSubject?: string | null
+      outgoingMarkdown?: string | null
+      links?: readonly InboxExternalLink[]
+    } = {}
+  ): HopDraft => {
+    const tail = hops[hops.length - 1]
+    if (tail && sameActor(tail, actor)) {
+      if (!tail.chatId && actor.chatId) {
+        tail.chatId = actor.chatId
+      }
+      if (meta.handedOffAt !== undefined && meta.handedOffAt !== null) {
+        tail.handedOffAt = meta.handedOffAt
+      }
+      if (meta.handoffSummary) {
+        tail.handoffSummary = meta.handoffSummary
+      }
+      if (meta.incomingSubject && !tail.incomingSubject) {
+        tail.incomingSubject = meta.incomingSubject
+      }
+      if (meta.outgoingMarkdown) {
+        tail.outgoingMarkdown = meta.outgoingMarkdown
+      }
+      if (meta.links && meta.links.length > 0) {
+        tail.links = mergeLinks(tail.links, meta.links)
+      }
+      return tail
+    }
+    const actorKey =
+      actor.roleKind === 'owner' ? 'owner' : `bot:${actor.botId ?? actor.displayName}`
+    const round = (roundsByActor.get(actorKey) ?? 0) + 1
+    roundsByActor.set(actorKey, round)
+    const next: HopDraft = {
+      roleKind: actor.roleKind,
+      botId: actor.botId,
+      displayName: truncateSingleLine(actor.displayName, MAX_DISPLAY_NAME_CHARS) || 'Bot',
+      round,
+      chatId: actor.chatId,
+      handedOffAt: meta.handedOffAt ?? null,
+      handoffSummary: meta.handoffSummary ?? null,
+      incomingSubject: meta.incomingSubject ?? null,
+      outgoingMarkdown: meta.outgoingMarkdown ?? null,
+      links: meta.links ? [...meta.links] : []
+    }
+    hops.push(next)
+    return next
+  }
+
+  const currentActor: ActorRef = {
+    roleKind: 'bot',
+    botId: params.currentBot.id,
+    displayName: params.currentBot.name,
+    chatId: params.currentChatId
+  }
+
+  for (const ev of params.events) {
+    const isExplicitDispatch = ev.type === 'handoff' || ev.type === 'question'
+    const isCrossActorDispatch =
+      ev.fromActor !== null && ev.toActor !== null && !sameActor(ev.fromActor, ev.toActor)
+
+    if ((isExplicitDispatch || isCrossActorDispatch) && ev.fromActor && ev.toActor) {
+      pushOrRefreshHop(ev.fromActor, {
+        handedOffAt: ev.timestamp,
+        handoffSummary: ev.summary,
+        outgoingMarkdown: ev.bodyMarkdown ?? ev.summary,
+        links: ev.links
+      })
+      pushOrRefreshHop(ev.toActor, {
+        handedOffAt: ev.timestamp,
+        incomingSubject: ev.subject ?? ev.summary
+      })
+      continue
+    }
+
+    if (isExplicitDispatch && ev.fromActor && !ev.toActor) {
+      if (hops.length > 0 || !sameActor(ev.fromActor, currentActor)) {
+        pushOrRefreshHop(ev.fromActor, {
+          handedOffAt: ev.timestamp,
+          handoffSummary: ev.summary,
+          outgoingMarkdown: ev.bodyMarkdown ?? ev.summary,
+          links: ev.links
+        })
+      }
+      continue
+    }
+
+    if (ev.fromActor) {
+      const tail = hops[hops.length - 1]
+      if (tail && sameActor(tail, ev.fromActor)) {
+        pushOrRefreshHop(ev.fromActor, {
+          handedOffAt: ev.timestamp,
+          handoffSummary: ev.summary,
+          outgoingMarkdown: ev.bodyMarkdown ?? ev.summary,
+          links: ev.links
+        })
+      }
+    }
+  }
+
+  if (hops.length === 0) {
+    let originBot: RawBotSummary | null = null
+    for (const candidate of params.titleCandidates) {
+      if (!candidate) {
+        continue
+      }
+      const parsed = parseTitleBotPrefix(candidate, params.botsByNameLower)
+      if (parsed.bot && parsed.bot.id !== params.currentBot.id) {
+        originBot = parsed.bot
+        break
+      }
+    }
+    if (originBot) {
+      pushOrRefreshHop({
+        roleKind: 'bot',
+        botId: originBot.id,
+        displayName: originBot.name,
+        chatId: null
+      })
+    } else {
+      pushOrRefreshHop({
+        roleKind: 'owner',
+        botId: null,
+        displayName: '你',
+        chatId: null
+      })
+    }
+  }
+
+  pushOrRefreshHop(currentActor, {
+    handedOffAt: params.isWaitingOwner ? (params.askedAt ?? params.updatedAt) : params.updatedAt,
+    handoffSummary: params.currentSummary ?? null
+  })
+
+  const podsByHopIdx = new Map<number, WorkerPod[]>()
+  for (const rec of params.podRecords ?? []) {
+    let targetIdx = -1
+    if (rec.parentChatId || rec.agentChatId) {
+      for (let i = hops.length - 1; i >= 0; i--) {
+        const hChat = hops[i].chatId
+        if (hChat && (hChat === rec.parentChatId || hChat === rec.agentChatId)) {
+          targetIdx = i
+          break
+        }
+      }
+    }
+    if (targetIdx < 0 && rec.botId) {
+      for (let i = hops.length - 1; i >= 0; i--) {
+        if (hops[i].botId === rec.botId) {
+          targetIdx = i
+          break
+        }
+      }
+    }
+    if (targetIdx < 0) {
+      for (let i = hops.length - 1; i >= 0; i--) {
+        if (hops[i].roleKind === 'bot') {
+          targetIdx = i
+          break
+        }
+      }
+    }
+    if (targetIdx >= 0) {
+      const list = podsByHopIdx.get(targetIdx) ?? []
+      list.push(rec.pod)
+      podsByHopIdx.set(targetIdx, list)
+    }
+  }
+
+  const latestHopIdxByChatId = new Map<string, number>()
+  for (let i = 0; i < hops.length; i++) {
+    const hChat = hops[i].chatId
+    if (hChat) {
+      latestHopIdxByChatId.set(hChat, i)
+    }
+  }
+
+  const nodes: RelayNode[] = hops.map((hop, idx) => {
+    const isLastHop = idx === hops.length - 1
+    let chatAvailable = false
+    if (hop.roleKind === 'bot' && hop.chatId) {
+      if (hop.botId && params.fetchedChatsBotIds.has(hop.botId)) {
+        chatAvailable = params.openChatIdsByBotId.get(hop.botId)?.has(hop.chatId) ?? false
+      } else {
+        chatAvailable = Boolean(params.currentChatId && hop.chatId === params.currentChatId)
+      }
+    }
+
+    const hopPods = podsByHopIdx.get(idx) ?? []
+    const hasRunningPod = hopPods.some((p) => p.status === 'running')
+    const isLatestHopForChat = Boolean(hop.chatId && latestHopIdxByChatId.get(hop.chatId) === idx)
+    const hasWorkingSession = Boolean(
+      hop.roleKind === 'bot' &&
+        ((isLatestHopForChat && hop.chatId && params.workingChatIds?.has(hop.chatId)) ||
+          (isLastHop && hop.botId && params.workingBotIds?.has(hop.botId)))
+    )
+
+    let visualState: RelayNodeVisualState
+    if (isLastHop) {
+      if (params.isWaitingOwner) {
+        visualState = 'waiting_owner'
+      } else if (params.terminalStatus === 'done') {
+        visualState = 'completed'
+      } else if (params.terminalStatus === 'canceled') {
+        visualState = 'canceled'
+      } else if (params.isTailWorking || hasRunningPod || hasWorkingSession) {
+        visualState = 'working'
+      } else {
+        visualState = 'waiting'
+      }
+    } else if (!params.terminalStatus && !params.isWaitingOwner && (hasRunningPod || hasWorkingSession)) {
+      visualState = 'working'
+    } else {
+      visualState = 'completed'
+    }
+
+    const hopChat =
+      hop.chatId && params.chatLookup ? params.chatLookup.get(hop.chatId)?.chat : undefined
+    const hopItem =
+      (hop.chatId && params.itemsByChatId ? params.itemsByChatId.get(hop.chatId) : undefined) ??
+      (hop.botId && params.taskKey && params.itemsByBotTaskKey
+        ? params.itemsByBotTaskKey.get(`${hop.botId}::${params.taskKey}`)
+        : undefined)
+
+    const rawItemTitle =
+      typeof hopItem?.title === 'string' && hopItem.title.trim() ? hopItem.title.trim() : ''
+    const cleanItemTitle = rawItemTitle
+      ? cleanPipelineTitle(rawItemTitle, params.taskKey ?? null, params.botsByNameLower)
+      : ''
+    const rawChatTitle =
+      hopChat?.home !== true && typeof hopChat?.title === 'string' && hopChat.title.trim()
+        ? hopChat.title.trim()
+        : ''
+    const cleanChatTitle = rawChatTitle
+      ? cleanPipelineTitle(rawChatTitle, params.taskKey ?? null, params.botsByNameLower)
+      : ''
+    const lastAsked = cleanSystemPromptText(hopChat?.lastAsked)
+      ? truncateSingleLine(cleanSystemPromptText(hopChat?.lastAsked), MAX_HANDOFF_SUMMARY_CHARS)
+      : ''
+
+    let assignmentSummary: string | null = null
+    if (hop.roleKind === 'owner') {
+      assignmentSummary = hop.handoffSummary || '发起需求'
+    } else if (isLastHop && params.currentAssignmentSummary) {
+      assignmentSummary = params.currentAssignmentSummary
+    } else {
+      assignmentSummary =
+        cleanItemTitle || hop.incomingSubject || cleanChatTitle || lastAsked || null
+    }
+
+    const chatLastSaid =
+      typeof hopChat?.lastSaid === 'string' && hopChat.lastSaid.trim()
+        ? hopChat.lastSaid.trim()
+        : null
+    const itemCloseNote =
+      typeof hopItem?.closeNote === 'string' && hopItem.closeNote.trim()
+        ? hopItem.closeNote.trim()
+        : null
+
+    let outputMarkdown: string | null = null
+    if (hop.roleKind === 'owner') {
+      outputMarkdown = hop.outgoingMarkdown || hop.handoffSummary || null
+    } else if (isLastHop && params.isWaitingOwner) {
+      outputMarkdown =
+        params.currentOutputMarkdown || chatLastSaid || itemCloseNote || hop.outgoingMarkdown || null
+    } else {
+      const preferCloseNote =
+        Boolean(itemCloseNote) &&
+        (!chatLastSaid ||
+          (params.terminalStatus != null && itemCloseNote!.length >= chatLastSaid.length))
+      outputMarkdown =
+        (preferCloseNote ? itemCloseNote : chatLastSaid) ||
+        itemCloseNote ||
+        chatLastSaid ||
+        (isLastHop ? params.currentOutputMarkdown ?? null : null) ||
+        hop.outgoingMarkdown ||
+        hopPods[0]?.taskSummary ||
+        hop.handoffSummary ||
+        null
+    }
+
+    const waitingNote =
+      visualState === 'waiting'
+        ? (isLastHop ? params.currentWaitingNote ?? null : null) ?? extractRawWaitText(hopItem?.wait)
+        : null
+
+    const itemLinks = hopItem ? extractExternalLinks(hopItem.links, [itemCloseNote ?? '']) : []
+    const mergedHopLinks = mergeLinks(
+      hop.links,
+      mergeLinks(itemLinks, extractExternalLinks(undefined, [outputMarkdown ?? '']))
+    )
+
+    return {
+      nodeId: `${hop.botId ?? 'origin'}:${idx}`,
+      roleKind: hop.roleKind,
+      botId: hop.botId,
+      displayName: hop.displayName,
+      visualState,
+      round: hop.round,
+      chatId: hop.chatId,
+      chatAvailable,
+      handedOffAt: hop.handedOffAt,
+      handoffSummary: hop.handoffSummary,
+      links: mergedHopLinks,
+      assignmentSummary,
+      outputMarkdown,
+      waitingNote,
+      workerPods: hopPods
+    }
+  })
+
+  return nodes
+}
+
+function isChatHome(
+  chatId: string | null,
+  rawChatKind: unknown,
+  chatLookup: ReadonlyMap<string, ChatLookupEntry>
+): boolean {
+  if (rawChatKind === 'home') {
+    return true
+  }
+  if (!chatId) {
+    return false
+  }
+  return chatLookup.get(chatId)?.chat.home === true
+}
+
+function collectChainEvents(params: {
+  taskKey: string | null
+  chatId: string | null
+  isHomeChat?: boolean
+  allEvents: readonly NormalizedDispatchEvent[]
+  chatLookup: ReadonlyMap<string, ChatLookupEntry>
+  chatTaskKeyByChatId?: ReadonlyMap<string, string>
+}): { events: NormalizedDispatchEvent[]; discoveredTaskKey: string | null } {
+  let resolvedTaskKey = params.taskKey
+  let resolvedThreadId: string | null = null
+  const targetIsHome =
+    params.isHomeChat ?? Boolean(params.chatId && params.chatLookup.get(params.chatId)?.chat.home === true)
+  const ancestorChatIds = new Set<string>()
+  if (params.chatId && !targetIsHome) {
+    ancestorChatIds.add(params.chatId)
+  }
+
+  const resolveEventTaskKey = (
+    ev: NormalizedDispatchEvent,
+    evFromChatId: string | null,
+    evToChatId: string | null
+  ): { evTaskKey: string | null; upstreamChatTaskKey: string | null } => {
+    const fromIsHome = Boolean(evFromChatId && params.chatLookup.get(evFromChatId)?.chat.home === true)
+    const toIsHome = Boolean(evToChatId && params.chatLookup.get(evToChatId)?.chat.home === true)
+    const upstreamChatTaskKey =
+      !fromIsHome && evFromChatId ? params.chatTaskKeyByChatId?.get(evFromChatId) ?? null : null
+    const targetChatTaskKey =
+      !toIsHome && evToChatId ? params.chatTaskKeyByChatId?.get(evToChatId) ?? null : null
+    const evTaskKey = ev.taskKey ?? upstreamChatTaskKey ?? targetChatTaskKey
+    return { evTaskKey, upstreamChatTaskKey }
+  }
+
+  const hasConflictingTaskKey = (candidateKey: string | null): boolean => {
+    if (!resolvedTaskKey || !candidateKey) {
+      return false
+    }
+    return candidateKey !== resolvedTaskKey
+  }
+
+  const hasCrossNamespaceConflict = (a: string | null, b: string | null): boolean => {
+    const nsA = extractTaskNamespace(a)
+    const nsB = extractTaskNamespace(b)
+    if (!nsA || !nsB) {
+      return false
+    }
+    return nsA !== nsB
+  }
+
+  for (let pass = 0; pass < 5; pass++) {
+    let grew = false
+    for (const ev of params.allEvents) {
+      const evToChatId = ev.toChatId ?? ev.toActor?.chatId ?? null
+      const evFromChatId = ev.fromChatId ?? ev.fromActor?.chatId ?? null
+      const { evTaskKey, upstreamChatTaskKey } = resolveEventTaskKey(ev, evFromChatId, evToChatId)
+
+      if (hasConflictingTaskKey(ev.taskKey) || hasConflictingTaskKey(upstreamChatTaskKey)) {
+        continue
+      }
+      if (resolvedTaskKey && hasCrossNamespaceConflict(resolvedTaskKey, evTaskKey)) {
+        continue
+      }
+
+      const matchesTask = Boolean(resolvedTaskKey && ev.taskKey === resolvedTaskKey)
+      const matchesThread = Boolean(
+        resolvedThreadId && ev.threadId === resolvedThreadId && !hasConflictingTaskKey(evTaskKey)
+      )
+      const matchesTargetChat = Boolean(evToChatId && ancestorChatIds.has(evToChatId))
+      if (!matchesTask && !matchesThread && !matchesTargetChat) {
+        continue
+      }
+      if (!resolvedTaskKey && evTaskKey) {
+        resolvedTaskKey = evTaskKey
+        grew = true
+      }
+      if (!resolvedThreadId && ev.threadId) {
+        resolvedThreadId = ev.threadId
+        grew = true
+      }
+      if (evFromChatId && !ancestorChatIds.has(evFromChatId)) {
+        const isHome = params.chatLookup.get(evFromChatId)?.chat.home === true
+        if (!isHome && !hasConflictingTaskKey(upstreamChatTaskKey)) {
+          ancestorChatIds.add(evFromChatId)
+          grew = true
+        }
+      }
+    }
+    if (!grew) {
+      break
+    }
+  }
+
+  const matched = params.allEvents.filter((ev) => {
+    const evToChatId = ev.toChatId ?? ev.toActor?.chatId ?? null
+    const evFromChatId = ev.fromChatId ?? ev.fromActor?.chatId ?? null
+    const { evTaskKey, upstreamChatTaskKey } = resolveEventTaskKey(ev, evFromChatId, evToChatId)
+
+    if (resolvedTaskKey) {
+      if (hasConflictingTaskKey(ev.taskKey) || hasConflictingTaskKey(upstreamChatTaskKey)) {
+        return false
+      }
+      if (hasCrossNamespaceConflict(resolvedTaskKey, evTaskKey)) {
+        return false
+      }
+      if (ev.taskKey === resolvedTaskKey) {
+        return true
+      }
+      if (resolvedThreadId && ev.threadId === resolvedThreadId) {
+        return true
+      }
+      return Boolean(
+        (evToChatId && ancestorChatIds.has(evToChatId)) ||
+          (!targetIsHome && params.chatId && evFromChatId === params.chatId)
+      )
+    }
+
+    if (ev.taskKey || upstreamChatTaskKey) {
+      return false
+    }
+    if (resolvedThreadId) {
+      return ev.threadId === resolvedThreadId
+    }
+    if (!params.chatId || targetIsHome) {
+      return false
+    }
+    return Boolean(
+      (evToChatId && ancestorChatIds.has(evToChatId)) ||
+        evFromChatId === params.chatId
+    )
+  })
+
+  return { events: matched, discoveredTaskKey: resolvedTaskKey }
+}
+
+function matchPodRecordsForTask(params: {
+  botId: string
+  taskKey: string | null
+  chatId: string | null
+  isHomeChat: boolean
+  ancestorChatIds?: ReadonlySet<string>
+  itemNumber: number | null
+  itemUid: string | null
+  botItemCount: number
+  podRecords: readonly WorktreePodRecord[]
+  claimedPodIds: Set<string>
+}): WorktreePodRecord[] {
+  const matched: WorktreePodRecord[] = []
+  for (const rec of params.podRecords) {
+    if (params.claimedPodIds.has(rec.pod.podId)) {
+      continue
+    }
+    if (params.taskKey && rec.taskKey && params.taskKey !== rec.taskKey) {
+      continue
+    }
+    const byItemNum = params.itemNumber !== null && rec.linkedItemNumbers.includes(params.itemNumber)
+    const byItemUid = params.itemUid !== null && rec.linkedItemUids.includes(params.itemUid)
+    const byChat =
+      params.chatId !== null &&
+      ((!params.isHomeChat && rec.parentChatId === params.chatId) ||
+        rec.agentChatId === params.chatId ||
+        Boolean(rec.parentChatId && params.ancestorChatIds?.has(rec.parentChatId)))
+    const byTaskKey = params.taskKey !== null && rec.taskKey === params.taskKey
+    const bySingleBotTask =
+      rec.botId === params.botId && params.botItemCount === 1 && !rec.taskKey && !params.taskKey
+
+    if (byItemNum || byItemUid || byChat || byTaskKey || bySingleBotTask) {
+      params.claimedPodIds.add(rec.pod.podId)
+      matched.push(rec)
+    }
+  }
+  return matched
+}
+
+export function aggregateDualZoneState(params: {
+  bots: readonly RawBotSummary[]
+  needsYouItems: readonly InboxItem[]
+  activeItems: readonly { bot: RawBotSummary; rawItem: RawBotItem }[]
+  closedItems?: readonly { bot: RawBotSummary; rawItem: RawBotItem }[]
+  messages: readonly RawOrchestrationMessage[]
+  worktrees: readonly RawWorktreeEntry[]
+  terminals?: readonly RawTerminalEntry[]
+  chatsByBotId: ReadonlyMap<string, readonly RawBotChat[]>
+  nowMs: number
+}): {
+  items: InboxItem[]
+  activePipelines: ActivePipelineItem[]
+  completedPipelines: CompletedPipelineItem[]
+} {
+  const botsById = new Map(params.bots.map((b) => [b.id, b]))
+  const botsByNameLower = new Map(params.bots.map((b) => [b.name.trim().toLowerCase(), b]))
+
+  const chatLookup = new Map<string, ChatLookupEntry>()
+  const openChatIdsByBotId = new Map<string, Set<string>>()
+  const fetchedChatsBotIds = new Set<string>()
+  const chatTitleByChatId = new Map<string, string>()
+  const chatTaskKeyByChatId = new Map<string, string>()
+
+  for (const [botId, chats] of params.chatsByBotId.entries()) {
+    fetchedChatsBotIds.add(botId)
+    const botName = botsById.get(botId)?.name ?? botId
+    const openSet = new Set<string>()
+    for (const chat of chats) {
+      if (!chat || typeof chat.id !== 'string' || !chat.id.trim()) {
+        continue
+      }
+      const cleanId = normalizeChatId(chat.id)
+      chatLookup.set(cleanId, { botId, botName, chat })
+      if (typeof chat.title === 'string' && chat.title.trim()) {
+        const cleanTitle = chat.title.trim()
+        chatTitleByChatId.set(cleanId, cleanTitle)
+        if (chat.home !== true) {
+          const ck = extractTaskKey(cleanTitle)
+          if (ck) {
+            chatTaskKeyByChatId.set(cleanId, ck)
+          }
+        }
+      }
+      if (chat.closed !== true) {
+        openSet.add(cleanId)
+      }
+    }
+    openChatIdsByBotId.set(botId, openSet)
+  }
+
+  const allCombinedRawPairs = [
+    ...params.activeItems,
+    ...(params.closedItems ?? [])
+  ]
+  const openActiveItems: Array<{ bot: RawBotSummary; rawItem: RawBotItem }> = []
+  const closedRawItems: Array<{ bot: RawBotSummary; rawItem: RawBotItem }> = []
+  const seenRawUids = new Set<string>()
+
+  const itemsByChatId = new Map<string, RawBotItem>()
+  const itemsByBotTaskKey = new Map<string, RawBotItem>()
+
+  const getItemTimestamp = (rawItem: RawBotItem): number =>
+    Math.max(
+      toEpochMs(rawItem.closedAt, 0),
+      toEpochMs(
+        rawItem.updatedAt,
+        toEpochMs(rawItem.lastActivityAt, toEpochMs(rawItem.createdAt, 0))
+      )
+    )
+
+  for (const pair of allCombinedRawPairs) {
+    if (!pair?.rawItem) {
+      continue
+    }
+    const uid = typeof pair.rawItem.uid === 'string' ? pair.rawItem.uid.trim() : ''
+    if (uid) {
+      if (seenRawUids.has(uid)) {
+        continue
+      }
+      seenRawUids.add(uid)
+    }
+    const st = pair.rawItem.status
+    if (st === 'in_progress' || st === 'waiting') {
+      openActiveItems.push(pair)
+    } else if (st === 'done' || st === 'canceled') {
+      closedRawItems.push(pair)
+    } else {
+      continue
+    }
+
+    const rawChatId = typeof pair.rawItem.chat?.id === 'string' ? pair.rawItem.chat.id : ''
+    const cleanChatId = rawChatId ? normalizeChatId(rawChatId) : null
+    const homeFlag = isChatHome(cleanChatId, pair.rawItem.chat?.kind, chatLookup)
+    const itemTitle = typeof pair.rawItem.title === 'string' ? pair.rawItem.title : ''
+    const itemChatTitle =
+      (!homeFlag && typeof pair.rawItem.chat?.title === 'string' ? pair.rawItem.chat.title : '') ||
+      (!homeFlag && cleanChatId ? chatTitleByChatId.get(cleanChatId) ?? '' : '')
+    const tk = extractTaskKey(itemTitle, itemChatTitle)
+
+    if (cleanChatId && !homeFlag) {
+      if (tk && !chatTaskKeyByChatId.has(cleanChatId)) {
+        chatTaskKeyByChatId.set(cleanChatId, tk)
+      }
+      const prev = itemsByChatId.get(cleanChatId)
+      if (!prev || getItemTimestamp(pair.rawItem) >= getItemTimestamp(prev)) {
+        itemsByChatId.set(cleanChatId, pair.rawItem)
+      }
+    }
+    if (tk) {
+      const btk = `${pair.bot.id}::${tk}`
+      const prev = itemsByBotTaskKey.get(btk)
+      if (!prev || getItemTimestamp(pair.rawItem) >= getItemTimestamp(prev)) {
+        itemsByBotTaskKey.set(btk, pair.rawItem)
+      }
+    }
+  }
+
+  for (const item of params.needsYouItems) {
+    const homeFlag = isChatHome(item.chatId, undefined, chatLookup)
+    const chatTitle = !homeFlag ? chatTitleByChatId.get(item.chatId) ?? '' : ''
+    const tk = item.taskKey ?? extractTaskKey(item.title, chatTitle)
+    if (tk && !homeFlag && !chatTaskKeyByChatId.has(item.chatId)) {
+      chatTaskKeyByChatId.set(item.chatId, tk)
+    }
+  }
+
+  const allEvents = extractOrchestrationRecords(params.messages, params.bots, chatLookup, params.nowMs)
+  for (const ev of allEvents) {
+    if (!ev.taskKey) {
+      continue
+    }
+    const toId = ev.toChatId ?? ev.toActor?.chatId ?? null
+    if (toId && !isChatHome(toId, undefined, chatLookup) && !chatTaskKeyByChatId.has(toId)) {
+      chatTaskKeyByChatId.set(toId, ev.taskKey)
+    }
+    const fromId = ev.fromChatId ?? ev.fromActor?.chatId ?? null
+    if (fromId && !isChatHome(fromId, undefined, chatLookup) && !chatTaskKeyByChatId.has(fromId)) {
+      chatTaskKeyByChatId.set(fromId, ev.taskKey)
+    }
+  }
+
+  const podRecords = normalizeLocalWorktrees(
+    params.worktrees,
+    params.bots,
+    params.nowMs,
+    params.terminals ?? []
+  )
+  const botHomeSignals = extractBotHomeWorkingSignals(
+    params.worktrees,
+    params.bots,
+    chatLookup,
+    params.nowMs
+  )
+  const consumedSignalKeys = new Set<string>()
+  const workingChatIds = new Set<string>()
+  const workingTaskKeys = new Set<string>()
+  for (const sig of botHomeSignals) {
+    if (sig.chatId && !sig.isHomeChat) {
+      workingChatIds.add(sig.chatId)
+    }
+    if (sig.taskKey) {
+      workingTaskKeys.add(sig.taskKey)
+    }
+  }
+
+  const runningPodTaskKeys = new Set<string>()
+  const runningPodChatIds = new Set<string>()
+  for (const rec of podRecords) {
+    if (rec.pod.status === 'running') {
+      if (rec.taskKey) {
+        runningPodTaskKeys.add(rec.taskKey)
+      }
+      if (rec.parentChatId && !isChatHome(rec.parentChatId, undefined, chatLookup)) {
+        runningPodChatIds.add(rec.parentChatId)
+      }
+      if (rec.agentChatId && !isChatHome(rec.agentChatId, undefined, chatLookup)) {
+        runningPodChatIds.add(rec.agentChatId)
+      }
+    }
+  }
+
+  const claimedPodIds = new Set<string>()
+  const upperItemUids = new Set<string>()
+  const upperPipelineKeys = new Set<string>()
+
+  const itemCountByBot = new Map<string, number>()
+  for (const item of params.needsYouItems) {
+    itemCountByBot.set(item.botId, (itemCountByBot.get(item.botId) ?? 0) + 1)
+  }
+  for (const { bot } of openActiveItems) {
+    itemCountByBot.set(bot.id, (itemCountByBot.get(bot.id) ?? 0) + 1)
+  }
+
+  // 1. Enrich Upper Zone (Needs You) items
+  const enrichedItems: InboxItem[] = params.needsYouItems.map((item) => {
+    upperItemUids.add(item.uid)
+    const homeFlag = isChatHome(item.chatId, undefined, chatLookup)
+    const chatTitle = !homeFlag ? chatTitleByChatId.get(item.chatId) ?? '' : ''
+    const initialTaskKey = item.taskKey ?? extractTaskKey(item.title, chatTitle)
+    const { events, discoveredTaskKey } = collectChainEvents({
+      taskKey: initialTaskKey,
+      chatId: item.chatId,
+      isHomeChat: homeFlag,
+      allEvents,
+      chatLookup,
+      chatTaskKeyByChatId
+    })
+    const taskKey = discoveredTaskKey ?? initialTaskKey
+    const threadId = events.find((e) => e.threadId)?.threadId ?? null
+    const pipelineKey = extractPipelineKey({
+      taskKey,
+      threadId,
+      botId: item.botId,
+      chatId: item.chatId,
+      fallbackId: item.uid
+    })
+    upperPipelineKeys.add(pipelineKey)
+
+    for (const sig of botHomeSignals) {
+      if (
+        (!homeFlag && sig.chatId === item.chatId) ||
+        (taskKey && sig.taskKey === taskKey)
+      ) {
+        consumedSignalKeys.add(sig.signalKey)
+      }
+    }
+
+    const chainChatIds = new Set<string>()
+    if (!homeFlag) {
+      chainChatIds.add(item.chatId)
+    }
+    for (const ev of events) {
+      const f = ev.fromChatId ?? ev.fromActor?.chatId
+      const t = ev.toChatId ?? ev.toActor?.chatId
+      if (f && !isChatHome(f, undefined, chatLookup)) chainChatIds.add(f)
+      if (t && !isChatHome(t, undefined, chatLookup)) chainChatIds.add(t)
+    }
+
+    const matchedPodRecs = matchPodRecordsForTask({
+      botId: item.botId,
+      taskKey,
+      chatId: item.chatId,
+      isHomeChat: homeFlag,
+      ancestorChatIds: chainChatIds,
+      itemNumber: item.number,
+      itemUid: item.uid,
+      botItemCount: itemCountByBot.get(item.botId) ?? 1,
+      podRecords,
+      claimedPodIds
+    })
+    const workerPods = matchedPodRecs.map((r) => r.pod)
+    const cleanTitle = cleanPipelineTitle(item.title, taskKey, botsByNameLower)
+
+    const relayChain = buildRelayChain({
+      currentBot: { id: item.botId, name: item.botName },
+      currentChatId: item.chatId,
+      isWaitingOwner: true,
+      askedAt: item.askedAt,
+      updatedAt: item.updatedAt,
+      events,
+      titleCandidates: [chatTitle, item.title],
+      botsByNameLower,
+      openChatIdsByBotId,
+      fetchedChatsBotIds,
+      currentSummary: truncateSingleLine(cleanTitle, MAX_HANDOFF_SUMMARY_CHARS),
+      currentAssignmentSummary: cleanTitle,
+      currentOutputMarkdown: item.context || null,
+      chatLookup,
+      itemsByChatId,
+      itemsByBotTaskKey,
+      taskKey,
+      podRecords: matchedPodRecs,
+      workingChatIds
+    })
+
+    return {
+      ...item,
+      taskKey,
+      relayChain,
+      ...(workerPods.length > 0 ? { workerPods } : {})
+    }
+  })
+
+  type PreparedRawCandidate = {
+    bot: RawBotSummary
+    rawItem: RawBotItem
+    uid: string
+    number: number | null
+    chatId: string | null
+    isHome: boolean
+    rawChatTitle: string
+    rawTitle: string
+    description: string
+    taskKey: string | null
+    events: NormalizedDispatchEvent[]
+    pipelineKey: string
+    timestamp: number
+  }
+
+  const prepareCandidate = (pair: { bot: RawBotSummary; rawItem: RawBotItem }): PreparedRawCandidate => {
+    const { bot, rawItem } = pair
+    const uid = typeof rawItem.uid === 'string' ? rawItem.uid.trim() : ''
+    const number =
+      typeof rawItem.number === 'number' && Number.isFinite(rawItem.number) ? rawItem.number : null
+    const rawChatId = typeof rawItem.chat?.id === 'string' ? rawItem.chat.id : ''
+    const chatId = rawChatId ? normalizeChatId(rawChatId) : null
+    const isHome = isChatHome(chatId, rawItem.chat?.kind, chatLookup)
+    const rawChatTitle =
+      (!isHome && typeof rawItem.chat?.title === 'string' ? rawItem.chat.title.trim() : '') ||
+      (!isHome && chatId ? chatTitleByChatId.get(chatId) ?? '' : '')
+    const rawTitle =
+      typeof rawItem.title === 'string' && rawItem.title.trim()
+        ? rawItem.title.trim()
+        : number !== null
+          ? `Item #${number}`
+          : '任务'
+    const description = typeof rawItem.description === 'string' ? rawItem.description : ''
+    const initialTaskKey = extractTaskKey(rawTitle, rawChatTitle)
+    const { events, discoveredTaskKey } = collectChainEvents({
+      taskKey: initialTaskKey,
+      chatId,
+      isHomeChat: isHome,
+      allEvents,
+      chatLookup,
+      chatTaskKeyByChatId
+    })
+    const taskKey = discoveredTaskKey ?? initialTaskKey
+    const threadId = events.find((e) => e.threadId)?.threadId ?? null
+    const pipelineKey = extractPipelineKey({
+      taskKey,
+      threadId,
+      botId: bot.id,
+      chatId,
+      fallbackId: uid || (number !== null ? String(number) : null)
+    })
+    const timestamp = getItemTimestamp(rawItem)
+    return {
+      bot,
+      rawItem,
+      uid,
+      number,
+      chatId,
+      isHome,
+      rawChatTitle,
+      rawTitle,
+      description,
+      taskKey,
+      events,
+      pipelineKey,
+      timestamp
+    }
+  }
+
+  const preparedOpen = openActiveItems
+    .map(prepareCandidate)
+    .filter((c) => !(c.uid && upperItemUids.has(c.uid)))
+  const preparedClosed = closedRawItems.map(prepareCandidate)
+
+  const latestClosedByPipelineKey = new Map<string, PreparedRawCandidate>()
+  for (const c of preparedClosed) {
+    const prev = latestClosedByPipelineKey.get(c.pipelineKey)
+    if (!prev || c.timestamp > prev.timestamp) {
+      latestClosedByPipelineKey.set(c.pipelineKey, c)
+    }
+  }
+
+  const rolledUpCompletedKeys = new Set<string>()
+  for (const [pKey, closedCand] of latestClosedByPipelineKey.entries()) {
+    if (upperPipelineKeys.has(pKey)) {
+      continue
+    }
+    const tk = closedCand.taskKey
+    if (tk && (workingTaskKeys.has(tk) || runningPodTaskKeys.has(tk))) {
+      continue
+    }
+    const openForKey = preparedOpen.filter((o) => o.pipelineKey === pKey)
+    if (openForKey.length === 0) {
+      rolledUpCompletedKeys.add(pKey)
+      continue
+    }
+    const hasLiveChatOrPod = openForKey.some(
+      (o) =>
+        Boolean(o.chatId && !o.isHome && (workingChatIds.has(o.chatId) || runningPodChatIds.has(o.chatId)))
+    )
+    if (hasLiveChatOrPod) {
+      continue
+    }
+    const hasNewerInProgress = openForKey.some(
+      (o) => o.rawItem.status === 'in_progress' && o.timestamp > closedCand.timestamp
+    )
+    if (hasNewerInProgress) {
+      continue
+    }
+    const allOpenAreOlderOrUpstreamWaiting = openForKey.every((o) => {
+      if (o.timestamp <= closedCand.timestamp) {
+        return true
+      }
+      if (o.rawItem.status !== 'waiting') {
+        return false
+      }
+      const handedOffDownstream = closedCand.events.some(
+        (ev) => ev.fromActor?.botId === o.bot.id && ev.toActor?.botId !== o.bot.id
+      )
+      const receivedAfterClose = closedCand.events.some(
+        (ev) => ev.toActor?.botId === o.bot.id && ev.timestamp > closedCand.timestamp
+      )
+      return handedOffDownstream && !receivedAfterClose
+    })
+    if (allOpenAreOlderOrUpstreamWaiting) {
+      rolledUpCompletedKeys.add(pKey)
+    }
+  }
+
+  // 2. Build Middle Zone (Active Pipelines) from truly active / waiting items
+  const activePipelines: ActivePipelineItem[] = []
+  const seenLowerKeys = new Set<string>()
+  const sortedOpen = [...preparedOpen].sort((a, b) => {
+    const timeDiff = b.timestamp - a.timestamp
+    if (timeDiff !== 0) {
+      return timeDiff
+    }
+    if (a.uid !== b.uid) {
+      return a.uid.localeCompare(b.uid)
+    }
+    return a.bot.id.localeCompare(b.bot.id)
+  })
+
+  for (const cand of sortedOpen) {
+    if (
+      upperPipelineKeys.has(cand.pipelineKey) ||
+      rolledUpCompletedKeys.has(cand.pipelineKey) ||
+      seenLowerKeys.has(cand.pipelineKey)
+    ) {
+      continue
+    }
+    seenLowerKeys.add(cand.pipelineKey)
+
+    const chainChatIds = new Set<string>()
+    if (cand.chatId && !cand.isHome) {
+      chainChatIds.add(cand.chatId)
+    }
+    for (const ev of cand.events) {
+      const f = ev.fromChatId ?? ev.fromActor?.chatId
+      const t = ev.toChatId ?? ev.toActor?.chatId
+      if (f && !isChatHome(f, undefined, chatLookup)) chainChatIds.add(f)
+      if (t && !isChatHome(t, undefined, chatLookup)) chainChatIds.add(t)
+    }
+
+    const matchedPodRecs = matchPodRecordsForTask({
+      botId: cand.bot.id,
+      taskKey: cand.taskKey,
+      chatId: cand.chatId,
+      isHomeChat: cand.isHome,
+      ancestorChatIds: chainChatIds,
+      itemNumber: cand.number,
+      itemUid: cand.uid || null,
+      botItemCount: itemCountByBot.get(cand.bot.id) ?? 1,
+      podRecords,
+      claimedPodIds
+    })
+    const workerPods = matchedPodRecs.map((r) => r.pod)
+    const hasRunningPod = workerPods.some((p) => p.status === 'running')
+
+    const matchedSignals: BotHomeWorkingSignal[] = []
+    for (const sig of botHomeSignals) {
+      if (consumedSignalKeys.has(sig.signalKey)) {
+        continue
+      }
+      const matchByChat = Boolean(
+        sig.chatId && !sig.isHomeChat && (sig.chatId === cand.chatId || chainChatIds.has(sig.chatId))
+      )
+      const matchByTask = Boolean(cand.taskKey && sig.taskKey === cand.taskKey)
+      const matchBySingleBot =
+        sig.botId === cand.bot.id &&
+        (itemCountByBot.get(cand.bot.id) ?? 0) === 1 &&
+        !sig.taskKey &&
+        (sig.isHomeChat || !sig.chatId || sig.chatId === cand.chatId || !chatLookup.has(sig.chatId))
+      if (matchByChat || matchByTask || matchBySingleBot) {
+        consumedSignalKeys.add(sig.signalKey)
+        matchedSignals.push(sig)
+      }
+    }
+
+    const workingBotIdsForPipe = new Set(matchedSignals.map((s) => s.botId))
+    const isTailWorking =
+      hasRunningPod ||
+      workingBotIdsForPipe.has(cand.bot.id) ||
+      Boolean(cand.chatId && !cand.isHome && workingChatIds.has(cand.chatId))
+
+    const status: ActivePipelineStatus = hasRunningPod
+      ? 'worker_running'
+      : isTailWorking
+        ? 'working'
+        : cand.rawItem.status === 'waiting'
+          ? 'waiting'
+          : 'in_progress'
+
+    const updatedAt = Math.max(
+      toEpochMs(cand.rawItem.updatedAt, toEpochMs(cand.rawItem.lastActivityAt, params.nowMs)),
+      ...matchedSignals.map((s) => s.updatedAt)
+    )
+    const cleanTitle = cleanPipelineTitle(cand.rawTitle, cand.taskKey, botsByNameLower)
+    const rawWaitNote = extractRawWaitText(cand.rawItem.wait)
+    const waitingNote = !isTailWorking ? rawWaitNote : null
+    const tailSignal = matchedSignals.find((s) => s.botId === cand.bot.id) ?? null
+
+    const relayChain = buildRelayChain({
+      currentBot: { id: cand.bot.id, name: cand.bot.name },
+      currentChatId: cand.chatId,
+      isWaitingOwner: false,
+      isTailWorking,
+      updatedAt,
+      events: cand.events,
+      titleCandidates: [cand.rawChatTitle, cand.rawTitle],
+      botsByNameLower,
+      openChatIdsByBotId,
+      fetchedChatsBotIds,
+      currentSummary:
+        workerPods[0]?.taskSummary ||
+        truncateSingleLine(cleanTitle, MAX_HANDOFF_SUMMARY_CHARS) ||
+        tailSignal?.questionSummary,
+      currentAssignmentSummary: cleanTitle || tailSignal?.questionSummary,
+      currentOutputMarkdown: tailSignal?.latestReply ?? null,
+      currentWaitingNote: waitingNote,
+      chatLookup,
+      itemsByChatId,
+      itemsByBotTaskKey,
+      taskKey: cand.taskKey,
+      podRecords: matchedPodRecs,
+      workingChatIds,
+      workingBotIds: workingBotIdsForPipe
+    })
+
+    const itemLinks = extractExternalLinks(cand.rawItem.links, [cand.description])
+    const chainLinks = relayChain.flatMap((n) => n.links)
+    const externalLinks = mergeLinks(itemLinks, chainLinks)
+
+    activePipelines.push({
+      pipelineKey: cand.pipelineKey,
+      taskKey: cand.taskKey,
+      title: cleanTitle,
+      status,
+      currentBotId: cand.bot.id,
+      currentBotName: cand.bot.name,
+      currentChatId: cand.chatId,
+      itemNumber: cand.number,
+      relayChain,
+      workerPods,
+      waitingNote,
+      externalLinks,
+      updatedAt
+    })
+  }
+
+  // 3. Build Middle Zone entries for active WorkerPods without a matching Bot Item
+  const orphanPodsByGroup = new Map<string, WorktreePodRecord[]>()
+  for (const rec of podRecords) {
+    if (claimedPodIds.has(rec.pod.podId)) {
+      continue
+    }
+    const botKey = rec.botId ?? rec.botName ?? 'worker'
+    const groupKey = `${botKey}::${rec.taskKey ?? rec.parentChatId ?? rec.pod.branch ?? rec.pod.podId}`
+    const group = orphanPodsByGroup.get(groupKey) ?? []
+    group.push(rec)
+    orphanPodsByGroup.set(groupKey, group)
+  }
+
+  for (const group of orphanPodsByGroup.values()) {
+    const head = group[0]
+    const bot = head.botId
+      ? botsById.get(head.botId) ?? { id: head.botId, name: head.botName ?? head.botId }
+      : { id: head.botName ?? 'worker', name: head.botName ?? 'Worker' }
+    const chatId = head.parentChatId ?? head.agentChatId
+    const isHome = isChatHome(chatId, undefined, chatLookup)
+    const chatTitle = !isHome && chatId ? chatTitleByChatId.get(chatId) ?? '' : ''
+    const { events, discoveredTaskKey } = collectChainEvents({
+      taskKey: head.taskKey,
+      chatId,
+      isHomeChat: isHome,
+      allEvents,
+      chatLookup,
+      chatTaskKeyByChatId
+    })
+    const taskKey = discoveredTaskKey ?? head.taskKey
+    const threadId = events.find((e) => e.threadId)?.threadId ?? null
+    const pipelineKey = extractPipelineKey({
+      taskKey,
+      threadId,
+      botId: bot.id,
+      chatId,
+      fallbackId: head.pod.podId
+    })
+
+    if (upperPipelineKeys.has(pipelineKey) || seenLowerKeys.has(pipelineKey)) {
+      continue
+    }
+    seenLowerKeys.add(pipelineKey)
+    rolledUpCompletedKeys.delete(pipelineKey)
+
+    const updatedAt = Math.max(...group.map((g) => g.pod.startedAt))
+    const rawTitle = head.pod.taskSummary || chatTitle || '正在执行任务'
+    const title = cleanPipelineTitle(rawTitle, taskKey, botsByNameLower)
+    const hasRunningPod = group.some((g) => g.pod.status === 'running')
+
+    const relayChain = buildRelayChain({
+      currentBot: { id: bot.id, name: bot.name },
+      currentChatId: chatId,
+      isWaitingOwner: false,
+      isTailWorking: hasRunningPod,
+      updatedAt,
+      events,
+      titleCandidates: [chatTitle, head.pod.taskSummary],
+      botsByNameLower,
+      openChatIdsByBotId,
+      fetchedChatsBotIds,
+      currentSummary: head.pod.taskSummary,
+      currentAssignmentSummary: title,
+      chatLookup,
+      itemsByChatId,
+      itemsByBotTaskKey,
+      taskKey,
+      podRecords: group,
+      workingChatIds
+    })
+    const externalLinks = relayChain.flatMap((n) => n.links)
+
+    activePipelines.push({
+      pipelineKey,
+      taskKey,
+      title,
+      status: hasRunningPod ? 'worker_running' : 'waiting',
+      currentBotId: bot.id,
+      currentBotName: bot.name,
+      currentChatId: chatId,
+      itemNumber: null,
+      relayChain,
+      workerPods: group.map((g) => g.pod),
+      waitingNote: null,
+      externalLinks,
+      updatedAt
+    })
+  }
+
+  // 4. Build Middle Zone entries for standalone active `botHome` conversations (Bug 2 / AC-04)
+  for (const sig of botHomeSignals) {
+    if (consumedSignalKeys.has(sig.signalKey)) {
+      continue
+    }
+    const { events, discoveredTaskKey } = collectChainEvents({
+      taskKey: sig.taskKey,
+      chatId: sig.chatId,
+      isHomeChat: sig.isHomeChat,
+      allEvents,
+      chatLookup,
+      chatTaskKeyByChatId
+    })
+    const taskKey = discoveredTaskKey ?? sig.taskKey
+    const threadId = events.find((e) => e.threadId)?.threadId ?? null
+    const pipelineKey = extractPipelineKey({
+      taskKey,
+      threadId,
+      botId: sig.botId,
+      chatId: sig.chatId,
+      fallbackId: sig.signalKey
+    })
+    if (upperPipelineKeys.has(pipelineKey) || seenLowerKeys.has(pipelineKey)) {
+      continue
+    }
+    seenLowerKeys.add(pipelineKey)
+    rolledUpCompletedKeys.delete(pipelineKey)
+
+    const chatTitle = !sig.isHomeChat && sig.chatId ? chatTitleByChatId.get(sig.chatId) ?? '' : ''
+    const rawTitle = chatTitle || sig.questionSummary || `与 ${sig.botName} 对话中`
+    const title = cleanPipelineTitle(rawTitle, taskKey, botsByNameLower)
+
+    const relayChain = buildRelayChain({
+      currentBot: { id: sig.botId, name: sig.botName },
+      currentChatId: sig.chatId,
+      isWaitingOwner: false,
+      isTailWorking: true,
+      updatedAt: sig.updatedAt,
+      events,
+      titleCandidates: [chatTitle],
+      botsByNameLower,
+      openChatIdsByBotId,
+      fetchedChatsBotIds,
+      currentSummary: sig.questionSummary,
+      currentAssignmentSummary: sig.questionSummary,
+      currentOutputMarkdown: sig.latestReply,
+      chatLookup,
+      itemsByChatId,
+      itemsByBotTaskKey,
+      taskKey,
+      podRecords: [],
+      workingChatIds,
+      workingBotIds: new Set([sig.botId])
+    })
+    if (relayChain.length >= 2 && relayChain[0].roleKind === 'owner' && !relayChain[0].handoffSummary) {
+      relayChain[0] = {
+        ...relayChain[0],
+        handedOffAt: sig.startedAt,
+        handoffSummary: sig.questionSummary,
+        assignmentSummary: '发起对话提问',
+        outputMarkdown: sig.questionSummary
+      }
+    }
+
+    activePipelines.push({
+      pipelineKey,
+      taskKey,
+      title,
+      status: 'working',
+      currentBotId: sig.botId,
+      currentBotName: sig.botName,
+      currentChatId: sig.chatId,
+      itemNumber: null,
+      relayChain,
+      workerPods: [],
+      waitingNote: null,
+      externalLinks: relayChain.flatMap((n) => n.links),
+      updatedAt: sig.updatedAt
+    })
+  }
+
+  activePipelines.sort((a, b) => {
+    if (b.updatedAt !== a.updatedAt) {
+      return b.updatedAt - a.updatedAt
+    }
+    return a.pipelineKey.localeCompare(b.pipelineKey)
+  })
+
+  // 5. Build Bottom Zone (`🟢 已完成` completedPipelines): recent done/canceled within 7 days, max 20, DESC
+  const completedPipelines: CompletedPipelineItem[] = []
+  const seenCompletedKeys = new Set<string>()
+  const sortedClosed = [...preparedClosed].sort((a, b) => {
+    if (b.timestamp !== a.timestamp) {
+      return b.timestamp - a.timestamp
+    }
+    if (a.uid !== b.uid) {
+      return a.uid.localeCompare(b.uid)
+    }
+    return a.bot.id.localeCompare(b.bot.id)
+  })
+
+  for (const cand of sortedClosed) {
+    if (
+      upperPipelineKeys.has(cand.pipelineKey) ||
+      seenLowerKeys.has(cand.pipelineKey) ||
+      seenCompletedKeys.has(cand.pipelineKey)
+    ) {
+      continue
+    }
+    seenCompletedKeys.add(cand.pipelineKey)
+
+    const completedAt = toEpochMs(
+      cand.rawItem.closedAt,
+      toEpochMs(cand.rawItem.updatedAt, toEpochMs(cand.rawItem.lastActivityAt, 0))
+    )
+    if (completedAt <= 0 || params.nowMs - completedAt > COMPLETED_RETENTION_MS) {
+      continue
+    }
+
+    const status: CompletedPipelineStatus =
+      cand.rawItem.status === 'canceled' ? 'canceled' : 'done'
+    const closeNote =
+      typeof cand.rawItem.closeNote === 'string' && cand.rawItem.closeNote.trim()
+        ? cand.rawItem.closeNote.trim()
+        : null
+    const cleanTitle = cleanPipelineTitle(cand.rawTitle, cand.taskKey, botsByNameLower)
+
+    const relayChain = buildRelayChain({
+      currentBot: { id: cand.bot.id, name: cand.bot.name },
+      currentChatId: cand.chatId,
+      isWaitingOwner: false,
+      isTailWorking: false,
+      terminalStatus: status,
+      updatedAt: completedAt,
+      events: cand.events,
+      titleCandidates: [cand.rawChatTitle, cand.rawTitle],
+      botsByNameLower,
+      openChatIdsByBotId,
+      fetchedChatsBotIds,
+      currentSummary: closeNote
+        ? truncateSingleLine(closeNote, MAX_HANDOFF_SUMMARY_CHARS)
+        : truncateSingleLine(cleanTitle, MAX_HANDOFF_SUMMARY_CHARS),
+      currentAssignmentSummary: cleanTitle,
+      currentOutputMarkdown: closeNote,
+      chatLookup,
+      itemsByChatId,
+      itemsByBotTaskKey,
+      taskKey: cand.taskKey,
+      podRecords: []
+    })
+
+    const itemLinks = extractExternalLinks(cand.rawItem.links, [closeNote ?? '', cand.description])
+    const chainLinks = relayChain.flatMap((n) => n.links)
+    const externalLinks = mergeLinks(itemLinks, chainLinks)
+
+    completedPipelines.push({
+      pipelineKey: cand.pipelineKey,
+      taskKey: cand.taskKey,
+      title: cleanTitle,
+      status,
+      currentBotId: cand.bot.id,
+      currentBotName: cand.bot.name,
+      currentChatId: cand.chatId,
+      itemNumber: cand.number,
+      relayChain,
+      closeNote,
+      externalLinks,
+      completedAt,
+      updatedAt: completedAt
+    })
+  }
+
+  completedPipelines.sort((a, b) => {
+    if (b.updatedAt !== a.updatedAt) {
+      return b.updatedAt - a.updatedAt
+    }
+    return a.pipelineKey.localeCompare(b.pipelineKey)
+  })
+
+  return {
+    items: sortInboxItems(enrichedItems),
+    activePipelines,
+    completedPipelines: completedPipelines.slice(0, MAX_COMPLETED_PIPELINES)
+  }
+}
+
+export const aggregateThreeZoneState = aggregateDualZoneState

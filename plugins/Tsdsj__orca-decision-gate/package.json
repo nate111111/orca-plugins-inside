@@ -1,0 +1,18 @@
+{
+  "name": "orca-decision-gate",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Structured human-in-the-loop decision cards for Orca coding agents via built-in MCP Server.",
+  "license": "MIT",
+  "scripts": {
+    "orca:types": "/Applications/Orca.app/Contents/Resources/bin/orca plugin types .",
+    "validate": "/Applications/Orca.app/Contents/Resources/bin/orca plugin validate .",
+    "check": "/Applications/Orca.app/Contents/Resources/bin/orca plugin check .",
+    "test": "/Applications/Orca.app/Contents/Resources/bin/orca plugin test .",
+    "typecheck": "npx --yes -p typescript tsc -p . --noEmit",
+    "dev:watch": "/Applications/Orca.app/Contents/Resources/bin/orca plugin dev watch .",
+    "shot:dark": "/Applications/Orca.app/Contents/Resources/bin/orca plugin shot local.decision-gate --theme dark --width 420",
+    "shot:light": "/Applications/Orca.app/Contents/Resources/bin/orca plugin shot local.decision-gate --theme light --width 420"
+  }
+}

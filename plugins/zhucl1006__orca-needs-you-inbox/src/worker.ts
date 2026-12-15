@@ -1,0 +1,2242 @@
+import { execFile } from 'node:child_process'
+import * as fs from 'node:fs/promises'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import type { Disposable, HostCallError, JsonValue, OrcaWorkerApi } from 'orca/worker'
+import { createNodeCliRunner, mapWithConcurrency, runOrcaJson, type CliRunner } from './cli.ts'
+import {
+  aggregateDualZoneState,
+  buildOwnerReplyMessage,
+  capRepliedSnapshots,
+  computeStatusBarState,
+  extractBotHomeWorkingSignals,
+  extractOrchestrationRecords,
+  extractTaskKey,
+  findLatestAskEvent,
+  formatReplySummary,
+  isValidPollInterval,
+  mapRawItemToInboxItem,
+  normalizeChatId,
+  normalizeLocalWorktrees,
+  parseSettings,
+  parseTitleBotPrefix,
+  reconcileRepliedSnapshots,
+  selectItemsToNotify,
+  sortInboxItems,
+  toEpochMs,
+  truncateSnapshotForCache,
+  type PluginSettingsValues,
+  type RawBotChat,
+  type RawBotItem,
+  type RawBotSummary,
+  type RawItemEvent,
+  type RawItemShowResult,
+  type RawOrchestrationMessage,
+  type RawTerminalEntry,
+  type RawWorktreeEntry
+} from './domain.ts'
+import {
+  COMMAND_OPEN_INBOX,
+  COMMAND_REFRESH_INBOX,
+  COMPLETED_RETENTION_MS,
+  DEFAULT_NOTIFICATIONS_ENABLED,
+  DEFAULT_POLL_INTERVAL_SECONDS,
+  InboxRpcError,
+  MAX_COMPLETED_PIPELINES,
+  MAX_COMPLETED_SUBMISSIONS,
+  PANEL_ID,
+  STORAGE_KEY_CACHED,
+  STORAGE_KEY_NOTIFIED,
+  STORAGE_KEY_REPLIED,
+  VALID_POLL_INTERVALS,
+  type ActivePipelineItem,
+  type CompletedPipelineItem,
+  type FocusWorkerInput,
+  type FocusWorkerResult,
+  type GetBotAvatarsInput,
+  type GetBotAvatarsResult,
+  type InboxItem,
+  type InboxSnapshot,
+  type NotifiedKeysMap,
+  type RelayNode,
+  type RepliedSnapshotsMap,
+  type SetPollIntervalInput,
+  type SetPollIntervalResult,
+  type SubmitReplyInput,
+  type SubmitReplyResult
+} from './protocol.ts'
+
+export const POLL_CONCURRENCY = 4
+export const POLL_CLI_TIMEOUT_MS = 10_000
+export const POLL_TOTAL_BUDGET_MS = 20_000
+const SEND_CLI_TIMEOUT_MS = 15_000
+const MAX_ITEM_LIST_PAGES = 5
+const MAX_SHOW_CACHE_ENTRIES = 200
+
+type BotListResult = {
+  bots?: RawBotSummary[]
+}
+
+type BotItemListResult = {
+  items?: RawBotItem[]
+  nextCursor?: string | null
+}
+
+type OrchestrationInboxResult = {
+  messages?: RawOrchestrationMessage[]
+}
+
+type WorktreePsResult = {
+  worktrees?: RawWorktreeEntry[]
+}
+
+type TerminalListResult = {
+  terminals?: RawTerminalEntry[]
+}
+
+type BotChatsResult = {
+  chats?: RawBotChat[]
+}
+
+type PluginListResult = {
+  plugins?: Array<{
+    pluginKey?: unknown
+    panels?: Array<{ id?: unknown }>
+  }>
+}
+
+export type WorkerDeps = {
+  cliRunner?: CliRunner
+  now?: () => number
+  isCheckMode?: boolean
+  pollTotalBudgetMs?: number
+  pollCliTimeoutMs?: number
+  botsRootDir?: string
+  avatarThumbnailer?: (srcPath: string, destPath: string) => Promise<void>
+}
+
+const activeTeardowns = new Set<() => void>()
+let testDepsOverride: WorkerDeps | undefined
+
+export function setWorkerTestDeps(deps?: WorkerDeps): void {
+  testDepsOverride = deps
+}
+
+function detectPluginCheckRuntime(): boolean {
+  if (process.env.ORCA_PLUGIN_CHECK === '1') {
+    return true
+  }
+  return process.argv.includes('check') && process.argv.includes('plugin')
+}
+
+function isHostError(err: unknown): err is HostCallError {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    typeof (err as { code?: unknown }).code === 'string'
+  )
+}
+
+function isPermissionErrorCode(code: string): boolean {
+  return code === 'capability_denied' || code === 'consent_required' || code === 'not_permitted'
+}
+
+function makeDefaultSnapshot(settings: PluginSettingsValues): InboxSnapshot {
+  return {
+    items: [],
+    activePipelines: [],
+    completedPipelines: [],
+    lastSyncedAt: null,
+    pollError: null,
+    partialWarnings: [],
+    pollIntervalSeconds: settings.pollIntervalSeconds,
+    notificationsEnabled: settings.notificationsEnabled
+  }
+}
+
+function parseStoredRecord<T>(raw: JsonValue | null): Record<string, T> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {}
+  }
+  return raw as Record<string, T>
+}
+
+function normalizeCachedRelayChain(rawChain: unknown): RelayNode[] | undefined {
+  if (!Array.isArray(rawChain)) {
+    return undefined
+  }
+  return rawChain.map((node) => {
+    if (!node || typeof node !== 'object') {
+      return node as RelayNode
+    }
+    const rec = node as Record<string, unknown>
+    if (rec.visualState === 'active') {
+      return { ...(rec as RelayNode), visualState: 'working' }
+    }
+    return node as RelayNode
+  })
+}
+
+function parseStoredSnapshot(
+  raw: JsonValue | null,
+  settings: PluginSettingsValues
+): InboxSnapshot | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null
+  }
+  const obj = raw as Record<string, unknown>
+  if (!Array.isArray(obj.items)) {
+    return null
+  }
+  const items = (obj.items as InboxItem[]).map((item) =>
+    item && typeof item === 'object' && Array.isArray(item.relayChain)
+      ? { ...item, relayChain: normalizeCachedRelayChain(item.relayChain) }
+      : item
+  )
+  const activePipelines = Array.isArray(obj.activePipelines)
+    ? (obj.activePipelines as ActivePipelineItem[]).map((pipe) =>
+        pipe && typeof pipe === 'object'
+          ? { ...pipe, relayChain: normalizeCachedRelayChain(pipe.relayChain) ?? [] }
+          : pipe
+      )
+    : []
+  const completedPipelines = Array.isArray(obj.completedPipelines)
+    ? (obj.completedPipelines as CompletedPipelineItem[]).map((pipe) =>
+        pipe && typeof pipe === 'object'
+          ? { ...pipe, relayChain: normalizeCachedRelayChain(pipe.relayChain) ?? [] }
+          : pipe
+      )
+    : []
+  return {
+    items,
+    activePipelines,
+    completedPipelines,
+    lastSyncedAt: typeof obj.lastSyncedAt === 'number' ? obj.lastSyncedAt : null,
+    pollError: typeof obj.pollError === 'string' ? obj.pollError : null,
+    partialWarnings: Array.isArray(obj.partialWarnings)
+      ? obj.partialWarnings.filter((w): w is string => typeof w === 'string')
+      : [],
+    pollIntervalSeconds:
+      typeof obj.pollIntervalSeconds === 'number'
+        ? obj.pollIntervalSeconds
+        : settings.pollIntervalSeconds,
+    notificationsEnabled:
+      typeof obj.notificationsEnabled === 'boolean'
+        ? obj.notificationsEnabled
+        : settings.notificationsEnabled
+  }
+}
+
+function shortErrorForLog(err: unknown): string {
+  if (err instanceof InboxRpcError) {
+    return err.code
+  }
+  if (isHostError(err)) {
+    return err.code
+  }
+  if (err instanceof Error) {
+    return err.name
+  }
+  return 'unknown_error'
+}
+
+function toUserErrorMessage(err: unknown): string {
+  if (err instanceof InboxRpcError) {
+    return err.message
+  }
+  if (isHostError(err)) {
+    if (isPermissionErrorCode(err.code)) {
+      return `${err.code}: 插件权限未就绪，请在 Settings → Plugins 确认启用并授权。`
+    }
+    return err.message || err.code
+  }
+  if (err instanceof Error) {
+    return err.message
+  }
+  return '未知错误'
+}
+
+function isNoReceiptReplayError(code?: string, message?: string): boolean {
+  return (
+    code === 'retry_not_replayable' ||
+    /no receipt to replay|may already have taken effect/i.test(message ?? '')
+  )
+}
+
+function extractReplayRequestId(env: {
+  id?: string
+  error: { data?: Record<string, unknown> }
+}): string | null {
+  const fromData = env.error.data?.requestId
+  if (typeof fromData === 'string' && fromData.trim()) {
+    return fromData.trim()
+  }
+  if (typeof env.id === 'string' && env.id.trim() && env.id.trim() !== 'local') {
+    return env.id.trim()
+  }
+  return null
+}
+
+function resolveLiveAskEventId(
+  item: RawBotItem,
+  events: readonly RawItemEvent[] | undefined,
+  version: number
+): string {
+  const qEventId = typeof item.question?.eventId === 'string' ? item.question.eventId.trim() : ''
+  const askEv = findLatestAskEvent(events, qEventId || undefined)
+  return (
+    qEventId ||
+    (typeof askEv?.id === 'string' ? askEv.id.trim() : '') ||
+    (typeof item.lastEventId === 'string' ? item.lastEventId.trim() : '') ||
+    `v${version}`
+  )
+}
+
+const AVATAR_THUMBNAIL_THRESHOLD_BYTES = 32 * 1024
+const AVATAR_MAX_FALLBACK_BYTES = 2 * 1024 * 1024
+const AVATAR_CONCURRENCY = 4
+let avatarTempCounter = 0
+
+function isValidPngBuffer(buf: Uint8Array): boolean {
+  return (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  )
+}
+
+function defaultMacSipsThumbnailer(srcPath: string, destPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'sips',
+      ['-Z', '96', srcPath, '--out', destPath],
+      { timeout: 3_000, shell: false, encoding: 'utf8' },
+      (err) => {
+        if (err) {
+          reject(err)
+          return
+        }
+        resolve()
+      }
+    )
+  })
+}
+
+export function createInboxWorker(orca: OrcaWorkerApi, deps: WorkerDeps = {}): () => void {
+  const cliRunner = deps.cliRunner ?? createNodeCliRunner()
+  const now = deps.now ?? (() => Date.now())
+  const isCheckMode = deps.isCheckMode ?? detectPluginCheckRuntime()
+  const pollTotalBudgetMs = deps.pollTotalBudgetMs ?? POLL_TOTAL_BUDGET_MS
+  const pollCliTimeoutMs = deps.pollCliTimeoutMs ?? POLL_CLI_TIMEOUT_MS
+  const botsRootDir = deps.botsRootDir ?? path.join(os.homedir(), '.orca', 'bots')
+  const avatarThumbnailer =
+    deps.avatarThumbnailer ??
+    (process.platform === 'darwin' ? defaultMacSipsThumbnailer : undefined)
+
+  let disposed = false
+  const lifecycleController = new AbortController()
+  let initialized = false
+  let pollTimer: ReturnType<typeof setTimeout> | null = null
+  let activePollController: AbortController | null = null
+  let inFlightPoll: Promise<InboxSnapshot> | null = null
+  let cachedPluginKey: string | null = null
+
+  let replyEpoch = 0
+  const repliedEpochByUid = new Map<string, number>()
+  let latestRepliedSnapshots: RepliedSnapshotsMap | null = null
+  let stateMutexChain: Promise<void> = Promise.resolve()
+
+  const withStateLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const prev = stateMutexChain
+    let release!: () => void
+    stateMutexChain = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await prev
+    try {
+      return await fn()
+    } finally {
+      release()
+    }
+  }
+
+  let currentSettings: PluginSettingsValues = {
+    pollIntervalSeconds: DEFAULT_POLL_INTERVAL_SECONDS,
+    notificationsEnabled: DEFAULT_NOTIFICATIONS_ENABLED
+  }
+  let currentSnapshot: InboxSnapshot = makeDefaultSnapshot(currentSettings)
+
+  const showCache = new Map<string, RawItemShowResult>()
+  const avatarMemoryCache = new Map<
+    string,
+    { mtimeMs: number; size: number; dataUri: string }
+  >()
+  const inFlightSubmissionsByUid = new Map<
+    string,
+    { submissionId: string; promise: Promise<SubmitReplyResult> }
+  >()
+  const completedSubmissionIds = new Set<string>()
+  const disposables: Disposable[] = []
+
+  const rememberCompletedSubmission = (submissionId: string): void => {
+    if (completedSubmissionIds.has(submissionId)) {
+      completedSubmissionIds.delete(submissionId)
+    }
+    completedSubmissionIds.add(submissionId)
+    if (completedSubmissionIds.size > MAX_COMPLETED_SUBMISSIONS) {
+      const oldest = completedSubmissionIds.values().next().value
+      if (oldest !== undefined) {
+        completedSubmissionIds.delete(oldest)
+      }
+    }
+  }
+
+  const invalidateShowCacheForUid = (uid: string): void => {
+    const prefix = `${uid}:`
+    for (const key of Array.from(showCache.keys())) {
+      if (key.startsWith(prefix)) {
+        showCache.delete(key)
+      }
+    }
+  }
+
+  const setShowCache = (key: string, value: RawItemShowResult): void => {
+    if (showCache.has(key)) {
+      showCache.delete(key)
+    }
+    showCache.set(key, value)
+    if (showCache.size > MAX_SHOW_CACHE_ENTRIES) {
+      const oldestKey = showCache.keys().next().value
+      if (oldestKey !== undefined) {
+        showCache.delete(oldestKey)
+      }
+    }
+  }
+
+  const safeUpdateStatusBar = async (snapshot: InboxSnapshot): Promise<void> => {
+    if (disposed || !orca.host.has('statusBar.update')) {
+      return
+    }
+    try {
+      await orca.host.call('statusBar.update', computeStatusBarState(snapshot))
+    } catch (err) {
+      orca.log(`needs-you-inbox: statusBar.update failed (${shortErrorForLog(err)})`)
+    }
+  }
+
+  const safeStorageGet = async (key: string): Promise<JsonValue | null> => {
+    try {
+      return await orca.storage.get(key)
+    } catch (err) {
+      if (isHostError(err) && isPermissionErrorCode(err.code)) {
+        throw err
+      }
+      orca.log(`needs-you-inbox: storage.get(${key}) failed (${shortErrorForLog(err)})`)
+      return null
+    }
+  }
+
+  const safeStorageSet = async (key: string, value: JsonValue): Promise<void> => {
+    try {
+      await orca.storage.set(key, value)
+    } catch (err) {
+      if (isHostError(err) && isPermissionErrorCode(err.code)) {
+        throw err
+      }
+      orca.log(`needs-you-inbox: storage.set(${key}) failed (${shortErrorForLog(err)})`)
+    }
+  }
+
+  const loadSettings = async (): Promise<PluginSettingsValues> => {
+    try {
+      const raw = await orca.settings.get()
+      currentSettings = parseSettings(raw)
+    } catch (err) {
+      if (isHostError(err) && isPermissionErrorCode(err.code)) {
+        throw err
+      }
+      orca.log(`needs-you-inbox: settings.get failed (${shortErrorForLog(err)})`)
+    }
+    return currentSettings
+  }
+
+  const initializeState = async (): Promise<void> => {
+    if (initialized) {
+      return
+    }
+    initialized = true
+    try {
+      await loadSettings()
+      const cached = parseStoredSnapshot(
+        await safeStorageGet(STORAGE_KEY_CACHED),
+        currentSettings
+      )
+      if (cached) {
+        currentSnapshot = {
+          ...cached,
+          pollIntervalSeconds: currentSettings.pollIntervalSeconds,
+          notificationsEnabled: currentSettings.notificationsEnabled
+        }
+      } else {
+        currentSnapshot = makeDefaultSnapshot(currentSettings)
+      }
+    } catch (err) {
+      currentSnapshot = {
+        ...makeDefaultSnapshot(currentSettings),
+        pollError: toUserErrorMessage(err)
+      }
+    }
+    await safeUpdateStatusBar(currentSnapshot)
+  }
+
+  const clearPollTimer = (): void => {
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer)
+      pollTimer = null
+    }
+  }
+
+  const scheduleNextPoll = (): void => {
+    clearPollTimer()
+    if (disposed || isCheckMode) {
+      return
+    }
+    const delayMs = currentSettings.pollIntervalSeconds * 1000
+    pollTimer = setTimeout(() => {
+      pollTimer = null
+      if (!disposed) {
+        void pollOnce()
+      }
+    }, delayMs)
+  }
+
+  const fetchBotItems = async (
+    bot: RawBotSummary,
+    signal: AbortSignal,
+    getRemainingTimeout: () => number | null
+  ): Promise<{ needsYou: RawBotItem[]; active: RawBotItem[]; closed: RawBotItem[] }> => {
+    const needsYou: RawBotItem[] = []
+    const active: RawBotItem[] = []
+    const closed: RawBotItem[] = []
+    const seenUids = new Set<string>()
+    let cursor: string | null = null
+    let statusFilter = 'needs-you,in-progress,waiting,done,canceled'
+
+    for (let page = 0; page < MAX_ITEM_LIST_PAGES; page++) {
+      const timeoutMs = getRemainingTimeout()
+      if (timeoutMs === null) {
+        throw new InboxRpcError('timeout', `轮询总耗时超过 ${pollTotalBudgetMs}ms 预算。`)
+      }
+      const args = [
+        'bot',
+        'item',
+        'list',
+        '--bot',
+        bot.id,
+        '--status',
+        statusFilter,
+        '--limit',
+        '100'
+      ]
+      if (cursor) {
+        args.push('--cursor', cursor)
+      }
+      args.push('--json')
+
+      const env = await runOrcaJson<BotItemListResult>(cliRunner, args, {
+        timeoutMs,
+        signal
+      })
+      if (!env.ok) {
+        throw new InboxRpcError('action_failed', env.error.message || env.error.code || 'item list failed')
+      }
+      const pageItems = env.result?.items ?? []
+      let allPageItemsAncientClosed = pageItems.length >= 100
+      const retentionCutoff = now() - COMPLETED_RETENTION_MS
+
+      for (const item of pageItems) {
+        if (!item) {
+          continue
+        }
+        const uid = typeof item.uid === 'string' ? item.uid.trim() : ''
+        if (uid) {
+          if (seenUids.has(uid)) {
+            continue
+          }
+          seenUids.add(uid)
+        }
+        if (item.status === 'needs_you') {
+          allPageItemsAncientClosed = false
+          needsYou.push(item)
+        } else if (item.status === 'in_progress' || item.status === 'waiting') {
+          allPageItemsAncientClosed = false
+          active.push(item)
+        } else if (item.status === 'done' || item.status === 'canceled') {
+          const closedTs = toEpochMs(
+            item.closedAt,
+            toEpochMs(item.updatedAt, toEpochMs(item.lastActivityAt, 0))
+          )
+          if (closedTs >= retentionCutoff) {
+            allPageItemsAncientClosed = false
+          }
+          closed.push(item)
+        }
+      }
+
+      const nextCursor = env.result?.nextCursor
+      if (typeof nextCursor === 'string' && nextCursor.trim()) {
+        if (allPageItemsAncientClosed && statusFilter.includes('done')) {
+          statusFilter = 'needs-you,in-progress,waiting'
+          cursor = null
+          continue
+        }
+        cursor = nextCursor
+      } else {
+        break
+      }
+    }
+    return { needsYou, active, closed }
+  }
+
+  const fetchBotChats = async (
+    bot: RawBotSummary,
+    signal: AbortSignal,
+    getRemainingTimeout: () => number | null,
+    checkBudgetExceeded: () => boolean
+  ): Promise<{ chats: RawBotChat[] | null; warning: string | null }> => {
+    if (disposed || lifecycleController.signal.aborted || checkBudgetExceeded()) {
+      return { chats: null, warning: null }
+    }
+    const timeoutMs = getRemainingTimeout()
+    if (timeoutMs === null) {
+      return { chats: null, warning: null }
+    }
+    try {
+      const env = await runOrcaJson<BotChatsResult>(
+        cliRunner,
+        ['bot', 'chats', '--bot', bot.id, '--all', '--json'],
+        { timeoutMs, signal }
+      )
+      if (!env.ok) {
+        orca.log(`needs-you-inbox: bot chats ${bot.name} failed (${env.error.code ?? 'action_failed'})`)
+        return {
+          chats: null,
+          warning: `${bot.name} 会话列表获取失败，深跳能力已局部降级。`
+        }
+      }
+      return {
+        chats: Array.isArray(env.result?.chats) ? env.result.chats : [],
+        warning: null
+      }
+    } catch (err) {
+      if (disposed || lifecycleController.signal.aborted) {
+        return { chats: null, warning: null }
+      }
+      if (checkBudgetExceeded() || signal.aborted) {
+        return { chats: null, warning: null }
+      }
+      orca.log(`needs-you-inbox: bot chats ${bot.name} skipped (${shortErrorForLog(err)})`)
+      return {
+        chats: null,
+        warning: `${bot.name} 会话列表获取失败，深跳能力已局部降级。`
+      }
+    }
+  }
+
+  const fetchTerminalList = async (
+    signal: AbortSignal,
+    getRemainingTimeout: () => number | null,
+    checkBudgetExceeded: () => boolean
+  ): Promise<{ terminals: RawTerminalEntry[]; warning: string | null }> => {
+    if (disposed || lifecycleController.signal.aborted || checkBudgetExceeded()) {
+      return { terminals: [], warning: null }
+    }
+    const timeoutMs = getRemainingTimeout()
+    if (timeoutMs === null) {
+      return { terminals: [], warning: null }
+    }
+    try {
+      const env = await runOrcaJson<TerminalListResult>(
+        cliRunner,
+        ['terminal', 'list', '--limit', '100', '--json'],
+        { timeoutMs, signal }
+      )
+      if (!env.ok) {
+        orca.log(`needs-you-inbox: terminal list degraded (${env.error.code || 'action_failed'})`)
+        return {
+          terminals: [],
+          warning: 'terminal list 获取失败，Worker 终端直达已降级为工作区激活。'
+        }
+      }
+      return {
+        terminals: Array.isArray(env.result?.terminals) ? env.result.terminals : [],
+        warning: null
+      }
+    } catch (err) {
+      if (disposed || lifecycleController.signal.aborted) {
+        return { terminals: [], warning: null }
+      }
+      if (checkBudgetExceeded() || signal.aborted) {
+        return { terminals: [], warning: null }
+      }
+      orca.log(`needs-you-inbox: terminal list degraded (${shortErrorForLog(err)})`)
+      return {
+        terminals: [],
+        warning: 'terminal list 获取失败，Worker 终端直达已降级为工作区激活。'
+      }
+    }
+  }
+
+  const fetchShowDetails = async (
+    rawItem: RawBotItem,
+    signal: AbortSignal,
+    getRemainingTimeout: () => number | null,
+    checkBudgetExceeded: () => boolean
+  ): Promise<RawItemShowResult | null> => {
+    const uid = typeof rawItem.uid === 'string' ? rawItem.uid.trim() : ''
+    const number = typeof rawItem.number === 'number' ? rawItem.number : NaN
+    if (!uid || !Number.isFinite(number)) {
+      return null
+    }
+    const version = typeof rawItem.version === 'number' ? rawItem.version : 1
+    const qEventId =
+      typeof rawItem.question?.eventId === 'string' ? rawItem.question.eventId.trim() : ''
+    const cacheKey = `${uid}:${qEventId || `v${version}`}`
+
+    const cached = showCache.get(cacheKey)
+    if (cached) {
+      return cached
+    }
+
+    const timeoutMs = getRemainingTimeout()
+    if (timeoutMs === null) {
+      return null
+    }
+
+    try {
+      const env = await runOrcaJson<RawItemShowResult>(
+        cliRunner,
+        ['bot', 'item', 'show', String(number), '--json'],
+        { timeoutMs, signal }
+      )
+      if (env.ok && env.result) {
+        setShowCache(cacheKey, env.result)
+        return env.result
+      }
+    } catch (err) {
+      if (disposed || lifecycleController.signal.aborted) {
+        return null
+      }
+      if (checkBudgetExceeded() || signal.aborted) {
+        return null
+      }
+      orca.log(`needs-you-inbox: item show #${number} skipped (${shortErrorForLog(err)})`)
+    }
+    return null
+  }
+
+  const runPoll = async (): Promise<InboxSnapshot> => {
+    await initializeState()
+    if (disposed || lifecycleController.signal.aborted || isCheckMode) {
+      return currentSnapshot
+    }
+
+    const pollStartEpoch = replyEpoch
+    const deadline = now() + pollTotalBudgetMs
+    let budgetExceeded = false
+
+    const controller = new AbortController()
+    activePollController = controller
+    const signal = controller.signal
+
+    const onLifecycleAbort = (): void => {
+      controller.abort()
+    }
+    if (lifecycleController.signal.aborted) {
+      controller.abort()
+    } else {
+      lifecycleController.signal.addEventListener('abort', onLifecycleAbort, { once: true })
+    }
+
+    const initialRemaining = Math.max(0, deadline - now())
+    const budgetTimer = setTimeout(() => {
+      if (!disposed && !lifecycleController.signal.aborted) {
+        budgetExceeded = true
+        controller.abort()
+      }
+    }, initialRemaining)
+
+    const checkBudgetExceeded = (): boolean => {
+      if (disposed || lifecycleController.signal.aborted) {
+        return false
+      }
+      if (budgetExceeded || now() >= deadline) {
+        budgetExceeded = true
+        if (!controller.signal.aborted) {
+          controller.abort()
+        }
+        return true
+      }
+      return false
+    }
+
+    const getRemainingTimeout = (): number | null => {
+      if (disposed || lifecycleController.signal.aborted) {
+        return null
+      }
+      const remaining = deadline - now()
+      if (remaining <= 0 || budgetExceeded) {
+        budgetExceeded = true
+        if (!controller.signal.aborted) {
+          controller.abort()
+        }
+        return null
+      }
+      return Math.min(pollCliTimeoutMs, Math.max(1, remaining))
+    }
+
+    try {
+      await loadSettings()
+      const phase1Timeout = getRemainingTimeout()
+      if (phase1Timeout === null) {
+        if (disposed || lifecycleController.signal.aborted) {
+          return currentSnapshot
+        }
+        throw new InboxRpcError('timeout', `轮询总耗时超过 ${pollTotalBudgetMs}ms 预算。`)
+      }
+
+      const [botListSettled, inboxMsgsSettled, worktreePsSettled] = await Promise.allSettled([
+        runOrcaJson<BotListResult>(cliRunner, ['bot', 'list', '--json'], {
+          timeoutMs: phase1Timeout,
+          signal
+        }),
+        runOrcaJson<OrchestrationInboxResult>(
+          cliRunner,
+          ['orchestration', 'inbox', '--limit', '100', '--full', '--json'],
+          { timeoutMs: phase1Timeout, signal }
+        ),
+        runOrcaJson<WorktreePsResult>(
+          cliRunner,
+          ['worktree', 'ps', '--since', '24h', '--limit', '100', '--json'],
+          { timeoutMs: phase1Timeout, signal }
+        )
+      ])
+
+      if (disposed || lifecycleController.signal.aborted) {
+        return currentSnapshot
+      }
+
+      if (botListSettled.status === 'rejected') {
+        throw botListSettled.reason
+      }
+      const botListEnv = botListSettled.value
+      if (!botListEnv.ok) {
+        throw new InboxRpcError(
+          'action_failed',
+          botListEnv.error.message || botListEnv.error.code || 'bot list failed'
+        )
+      }
+
+      const bots = (botListEnv.result?.bots ?? []).filter(
+        (b): b is RawBotSummary =>
+          Boolean(b && typeof b.id === 'string' && typeof b.name === 'string')
+      )
+
+      const partialWarnings: string[] = []
+      let orchestrationMessages: RawOrchestrationMessage[] = []
+      if (inboxMsgsSettled.status === 'fulfilled') {
+        if (inboxMsgsSettled.value.ok) {
+          orchestrationMessages = Array.isArray(inboxMsgsSettled.value.result?.messages)
+            ? inboxMsgsSettled.value.result.messages
+            : []
+        } else {
+          orca.log(
+            `needs-you-inbox: orchestration inbox degraded (${inboxMsgsSettled.value.error.code || 'action_failed'})`
+          )
+          partialWarnings.push('orchestration inbox 获取失败，接力链已降级为标题推断。')
+        }
+      } else {
+        orca.log(
+          `needs-you-inbox: orchestration inbox degraded (${shortErrorForLog(inboxMsgsSettled.reason)})`
+        )
+        partialWarnings.push('orchestration inbox 获取失败，接力链已降级为标题推断。')
+      }
+
+      let rawWorktrees: RawWorktreeEntry[] = []
+      if (worktreePsSettled.status === 'fulfilled') {
+        if (worktreePsSettled.value.ok) {
+          rawWorktrees = Array.isArray(worktreePsSettled.value.result?.worktrees)
+            ? worktreePsSettled.value.result.worktrees
+            : []
+        } else {
+          orca.log(
+            `needs-you-inbox: worktree ps degraded (${worktreePsSettled.value.error.code || 'action_failed'})`
+          )
+          partialWarnings.push('worktree ps 获取失败，已隐藏 Worker 执行舱与本地工作区状态。')
+        }
+      } else {
+        orca.log(
+          `needs-you-inbox: worktree ps degraded (${shortErrorForLog(worktreePsSettled.reason)})`
+        )
+        partialWarnings.push('worktree ps 获取失败，已隐藏 Worker 执行舱与本地工作区状态。')
+      }
+
+      const botErrors: string[] = []
+      const succeededBotIds = new Set<string>()
+      const botRawPairs: Array<{ bot: RawBotSummary; rawItem: RawBotItem }> = []
+      const botActivePairs: Array<{ bot: RawBotSummary; rawItem: RawBotItem }> = []
+      const botClosedPairs: Array<{ bot: RawBotSummary; rawItem: RawBotItem }> = []
+
+      await mapWithConcurrency(bots, POLL_CONCURRENCY, async (bot) => {
+        if (disposed || lifecycleController.signal.aborted || checkBudgetExceeded()) {
+          return
+        }
+        try {
+          const { needsYou, active, closed } = await fetchBotItems(bot, signal, getRemainingTimeout)
+          if (disposed || lifecycleController.signal.aborted) {
+            return
+          }
+          succeededBotIds.add(bot.id)
+          for (const rawItem of needsYou) {
+            botRawPairs.push({ bot, rawItem })
+          }
+          for (const rawItem of active) {
+            botActivePairs.push({ bot, rawItem })
+          }
+          for (const rawItem of closed) {
+            botClosedPairs.push({ bot, rawItem })
+          }
+        } catch (err) {
+          if (disposed || lifecycleController.signal.aborted) {
+            return
+          }
+          if (checkBudgetExceeded() || signal.aborted) {
+            budgetExceeded = true
+            return
+          }
+          const code = shortErrorForLog(err)
+          orca.log(`needs-you-inbox: poll bot ${bot.name} failed (${code})`)
+          botErrors.push(`${bot.name}: ${toUserErrorMessage(err)}`)
+        }
+      })
+
+      if (disposed || lifecycleController.signal.aborted) {
+        return currentSnapshot
+      }
+
+      const mappedMaybe = await mapWithConcurrency(
+        botRawPairs,
+        POLL_CONCURRENCY,
+        async ({ bot, rawItem }) => {
+          if (disposed || lifecycleController.signal.aborted) {
+            return null
+          }
+          const showResult = await fetchShowDetails(
+            rawItem,
+            signal,
+            getRemainingTimeout,
+            checkBudgetExceeded
+          )
+          if (disposed || lifecycleController.signal.aborted) {
+            return null
+          }
+          return mapRawItemToInboxItem(rawItem, bot, showResult, now())
+        }
+      )
+
+      if (disposed || lifecycleController.signal.aborted) {
+        return currentSnapshot
+      }
+
+      // Phase 2 selective `bot chats` & on-demand `terminal list`:
+      // Only bots with active items, active worktree/botHome sessions, recent (<=7d, top 20) completed chains, or upstream handoffs.
+      const activeBotIds = new Set<string>()
+      const unanchoredActiveBotIds = new Set<string>()
+      const trackedChatIds = new Set<string>()
+      const activeTaskKeys = new Set<string>()
+      const knownChatTaskKeys = new Map<string, string>()
+
+      const pollReferenceNow = now()
+      const recentClosedCutoff = pollReferenceNow - COMPLETED_RETENTION_MS
+      const recentClosedTopPairs = [...botClosedPairs]
+        .filter(({ rawItem }) => {
+          const ts = toEpochMs(
+            rawItem.closedAt,
+            toEpochMs(rawItem.updatedAt, toEpochMs(rawItem.lastActivityAt, 0))
+          )
+          return ts > 0 && ts >= recentClosedCutoff
+        })
+        .sort((a, b) => {
+          const tsA = toEpochMs(
+            a.rawItem.closedAt,
+            toEpochMs(a.rawItem.updatedAt, toEpochMs(a.rawItem.lastActivityAt, 0))
+          )
+          const tsB = toEpochMs(
+            b.rawItem.closedAt,
+            toEpochMs(b.rawItem.updatedAt, toEpochMs(b.rawItem.lastActivityAt, 0))
+          )
+          return tsB - tsA
+        })
+        .slice(0, MAX_COMPLETED_PIPELINES * 2)
+
+      for (const pair of [...botRawPairs, ...botActivePairs, ...recentClosedTopPairs]) {
+        activeBotIds.add(pair.bot.id)
+        const rawChatId = pair.rawItem.chat?.id
+        const isHome = pair.rawItem.chat?.kind === 'home'
+        const cleanChatId =
+          typeof rawChatId === 'string' && rawChatId.trim() ? normalizeChatId(rawChatId) : null
+        if (cleanChatId && !isHome) {
+          trackedChatIds.add(cleanChatId)
+        }
+        // Strictly extract taskKey from structured titles ONLY (never rawItem.description)
+        const key = extractTaskKey(
+          typeof pair.rawItem.title === 'string' ? pair.rawItem.title : '',
+          !isHome && typeof pair.rawItem.chat?.title === 'string' ? pair.rawItem.chat.title : ''
+        )
+        if (key) {
+          activeTaskKeys.add(key)
+          if (cleanChatId && !isHome) {
+            knownChatTaskKeys.set(cleanChatId, key)
+          }
+        }
+        if (!cleanChatId && !key && pair.rawItem.status !== 'done' && pair.rawItem.status !== 'canceled') {
+          unanchoredActiveBotIds.add(pair.bot.id)
+        }
+      }
+
+      const preliminaryPods = normalizeLocalWorktrees(rawWorktrees, bots, pollReferenceNow)
+      for (const rec of preliminaryPods) {
+        if (rec.botId) {
+          activeBotIds.add(rec.botId)
+        }
+        if (rec.parentChatId) {
+          trackedChatIds.add(rec.parentChatId)
+        }
+        if (rec.agentChatId) {
+          trackedChatIds.add(rec.agentChatId)
+        }
+        if (rec.taskKey) {
+          activeTaskKeys.add(rec.taskKey)
+        }
+        if (rec.botId && !rec.parentChatId && !rec.agentChatId && !rec.taskKey) {
+          unanchoredActiveBotIds.add(rec.botId)
+        }
+      }
+
+      const preliminaryBotHomeSignals = extractBotHomeWorkingSignals(
+        rawWorktrees,
+        bots,
+        new Map(),
+        pollReferenceNow
+      )
+      for (const sig of preliminaryBotHomeSignals) {
+        activeBotIds.add(sig.botId)
+        if (sig.chatId && !sig.isHomeChat) {
+          trackedChatIds.add(sig.chatId)
+        }
+        if (sig.taskKey) {
+          activeTaskKeys.add(sig.taskKey)
+        }
+      }
+
+      const botsNeedingChatsIds = new Set<string>(activeBotIds)
+      if (activeBotIds.size > 0) {
+        const botsByNameLower = new Map(bots.map((b) => [b.name.trim().toLowerCase(), b]))
+        for (const pair of [...botRawPairs, ...botActivePairs, ...recentClosedTopPairs]) {
+          for (const titleCandidate of [pair.rawItem.chat?.title, pair.rawItem.title]) {
+            if (typeof titleCandidate === 'string' && titleCandidate.trim()) {
+              const prefixed = parseTitleBotPrefix(titleCandidate, botsByNameLower).bot
+              if (prefixed) {
+                botsNeedingChatsIds.add(prefixed.id)
+              }
+            }
+          }
+        }
+      }
+      if (activeBotIds.size > 0 && orchestrationMessages.length > 0) {
+        const parsedPreview = extractOrchestrationRecords(
+          orchestrationMessages,
+          bots,
+          new Map(),
+          pollReferenceNow
+        )
+        const botsByIdMap = new Map(bots.map((b) => [b.id, b]))
+        for (let pass = 0; pass < 4; pass++) {
+          let grew = false
+          for (const ev of parsedPreview) {
+            const evToChatId = ev.toChatId ?? ev.toActor?.chatId ?? null
+            const evFromChatId = ev.fromChatId ?? ev.fromActor?.chatId ?? null
+            const targetChatKnownKey = evToChatId ? knownChatTaskKeys.get(evToChatId) ?? null : null
+            if (targetChatKnownKey && ev.taskKey && ev.taskKey !== targetChatKnownKey) {
+              continue
+            }
+            const touchesTrackedChat = Boolean(evToChatId && trackedChatIds.has(evToChatId))
+            const touchesActiveTask = Boolean(ev.taskKey && activeTaskKeys.has(ev.taskKey))
+            const touchesUnanchoredBot =
+              pass === 0 &&
+              unanchoredActiveBotIds.size > 0 &&
+              !ev.taskKey &&
+              Boolean(
+                (ev.fromActor?.botId && unanchoredActiveBotIds.has(ev.fromActor.botId)) ||
+                  (ev.toActor?.botId && unanchoredActiveBotIds.has(ev.toActor.botId))
+              )
+            if (!touchesTrackedChat && !touchesActiveTask && !touchesUnanchoredBot) {
+              continue
+            }
+            if (ev.taskKey && !activeTaskKeys.has(ev.taskKey)) {
+              activeTaskKeys.add(ev.taskKey)
+              grew = true
+            }
+            if (evFromChatId && !trackedChatIds.has(evFromChatId)) {
+              trackedChatIds.add(evFromChatId)
+              if (ev.taskKey && !knownChatTaskKeys.has(evFromChatId)) {
+                knownChatTaskKeys.set(evFromChatId, ev.taskKey)
+              }
+              grew = true
+            }
+            if (ev.fromActor?.botId && botsByIdMap.has(ev.fromActor.botId)) {
+              botsNeedingChatsIds.add(ev.fromActor.botId)
+            }
+            if (ev.toActor?.botId && botsByIdMap.has(ev.toActor.botId)) {
+              botsNeedingChatsIds.add(ev.toActor.botId)
+            }
+          }
+          if (!grew) {
+            break
+          }
+        }
+      }
+
+      const chatsByBotId = new Map<string, readonly RawBotChat[]>()
+      let rawTerminals: RawTerminalEntry[] = []
+      const botsNeedingChats = bots.filter((b) => botsNeedingChatsIds.has(b.id))
+      if (!checkBudgetExceeded()) {
+        await Promise.all([
+          botsNeedingChats.length > 0
+            ? mapWithConcurrency(botsNeedingChats, POLL_CONCURRENCY, async (bot) => {
+                const { chats, warning } = await fetchBotChats(
+                  bot,
+                  signal,
+                  getRemainingTimeout,
+                  checkBudgetExceeded
+                )
+                if (chats !== null) {
+                  chatsByBotId.set(bot.id, chats)
+                }
+                if (warning) {
+                  partialWarnings.push(warning)
+                }
+              })
+            : Promise.resolve(),
+          preliminaryPods.length > 0
+            ? (async () => {
+                const { terminals, warning } = await fetchTerminalList(
+                  signal,
+                  getRemainingTimeout,
+                  checkBudgetExceeded
+                )
+                rawTerminals = terminals
+                if (warning) {
+                  partialWarnings.push(warning)
+                }
+              })()
+            : Promise.resolve()
+        ])
+      }
+
+      if (disposed || lifecycleController.signal.aborted) {
+        return currentSnapshot
+      }
+
+      const rawMappedItems = mappedMaybe.filter((item): item is InboxItem => item !== null)
+      const nowMs = now()
+      const allBotsSucceeded =
+        botErrors.length === 0 && !budgetExceeded && succeededBotIds.size === bots.length
+      const allBotsFailed = bots.length > 0 && succeededBotIds.size === 0
+
+      let pollError: string | null = null
+      if (budgetExceeded) {
+        const budgetDetail =
+          bots.length > 0 && succeededBotIds.size < bots.length
+            ? `轮询总耗时超过 ${pollTotalBudgetMs}ms 预算（已完成 ${succeededBotIds.size}/${bots.length} 个 Bot）`
+            : `轮询总耗时超过 ${pollTotalBudgetMs}ms 预算，部分详情加载已跳过`
+        pollError =
+          botErrors.length > 0
+            ? `部分 Bot 轮询失败：${[...botErrors, budgetDetail].join('；')}`
+            : budgetDetail
+      } else if (allBotsFailed) {
+        pollError = `全部 Bot 轮询失败（${botErrors.join('；')}）`
+      } else if (botErrors.length > 0) {
+        pollError = `部分 Bot 轮询失败：${botErrors.join('；')}`
+      }
+
+      let epochAfterInitialReconcile = replyEpoch
+      let reconciledItems = await withStateLock(async () => {
+        const rawUids = new Set(rawMappedItems.map((item) => item.uid))
+        const preservedFromUnsyncedBots = allBotsSucceeded
+          ? []
+          : currentSnapshot.items.filter(
+              (item) => !succeededBotIds.has(item.botId) && !rawUids.has(item.uid)
+            )
+        const candidateItems = allBotsFailed
+          ? currentSnapshot.items
+          : [...rawMappedItems, ...preservedFromUnsyncedBots]
+
+        let preserveMissing: boolean | ReadonlySet<string> = true
+        if (allBotsSucceeded) {
+          const concurrentUids = new Set<string>()
+          for (const [uid, epoch] of repliedEpochByUid.entries()) {
+            if (epoch > pollStartEpoch) {
+              concurrentUids.add(uid)
+            }
+          }
+          preserveMissing = concurrentUids
+        }
+
+        const storedReplied = parseStoredRecord<RepliedSnapshotsMap[string]>(
+          await safeStorageGet(STORAGE_KEY_REPLIED)
+        )
+        const { visibleItems, nextReplied, changed: repliedChanged } = reconcileRepliedSnapshots(
+          candidateItems,
+          storedReplied,
+          nowMs,
+          { preserveMissing }
+        )
+        latestRepliedSnapshots = nextReplied
+        for (const uid of Array.from(repliedEpochByUid.keys())) {
+          if (!(uid in nextReplied)) {
+            repliedEpochByUid.delete(uid)
+          }
+        }
+        if (repliedChanged) {
+          await safeStorageSet(STORAGE_KEY_REPLIED, nextReplied as unknown as JsonValue)
+        }
+        epochAfterInitialReconcile = replyEpoch
+        return visibleItems
+      })
+
+      if (!allBotsFailed && !disposed && !lifecycleController.signal.aborted) {
+        const storedNotified = parseStoredRecord<number>(
+          await safeStorageGet(STORAGE_KEY_NOTIFIED)
+        ) as NotifiedKeysMap
+        if (replyEpoch !== epochAfterInitialReconcile && latestRepliedSnapshots) {
+          reconciledItems = reconcileRepliedSnapshots(
+            reconciledItems,
+            latestRepliedSnapshots,
+            now(),
+            { preserveMissing: true }
+          ).visibleItems
+        }
+        const { toNotify, nextNotified, changed: notifiedChanged } = selectItemsToNotify(
+          reconciledItems,
+          storedNotified,
+          currentSettings.notificationsEnabled,
+          nowMs
+        )
+        if (notifiedChanged) {
+          await safeStorageSet(STORAGE_KEY_NOTIFIED, nextNotified as unknown as JsonValue)
+        }
+        for (const item of toNotify) {
+          if (disposed || lifecycleController.signal.aborted) {
+            break
+          }
+          if (replyEpoch !== epochAfterInitialReconcile && latestRepliedSnapshots) {
+            const stillVisible = reconcileRepliedSnapshots(
+              [item],
+              latestRepliedSnapshots,
+              now(),
+              { preserveMissing: true }
+            ).visibleItems
+            if (stillVisible.length === 0) {
+              continue
+            }
+          }
+          const summary = item.title
+          try {
+            await orca.host.call('notifications.show', {
+              title: `[${item.botName}] 需要你确认 · #${item.number}`,
+              body: summary
+            })
+          } catch (err) {
+            orca.log(`needs-you-inbox: notifications.show failed (${shortErrorForLog(err)})`)
+          }
+        }
+      }
+
+      return await withStateLock(async () => {
+        if (disposed || lifecycleController.signal.aborted) {
+          return currentSnapshot
+        }
+        let finalItems = reconciledItems
+        if (replyEpoch !== epochAfterInitialReconcile) {
+          const latestReplied =
+            latestRepliedSnapshots ??
+            parseStoredRecord<RepliedSnapshotsMap[string]>(
+              await safeStorageGet(STORAGE_KEY_REPLIED)
+            )
+          finalItems = reconcileRepliedSnapshots(finalItems, latestReplied, now(), {
+            preserveMissing: true
+          }).visibleItems
+        }
+
+        const aggregated = allBotsFailed
+          ? {
+              items: sortInboxItems(finalItems),
+              activePipelines: currentSnapshot.activePipelines,
+              completedPipelines: currentSnapshot.completedPipelines ?? []
+            }
+          : aggregateDualZoneState({
+              bots,
+              needsYouItems: finalItems,
+              activeItems: botActivePairs,
+              closedItems: botClosedPairs,
+              messages: orchestrationMessages,
+              worktrees: rawWorktrees,
+              terminals: rawTerminals,
+              chatsByBotId,
+              nowMs
+            })
+
+        let mergedActivePipelines = aggregated.activePipelines
+        let mergedCompletedPipelines = aggregated.completedPipelines
+        if (!allBotsSucceeded && !allBotsFailed) {
+          const upperTaskKeys = new Set(
+            aggregated.items.map((i) => i.taskKey).filter((k): k is string => Boolean(k))
+          )
+          const lowerKeys = new Set(aggregated.activePipelines.map((p) => p.pipelineKey))
+          const preservedPipelines = (currentSnapshot.activePipelines ?? []).filter(
+            (p) =>
+              !succeededBotIds.has(p.currentBotId) &&
+              !lowerKeys.has(p.pipelineKey) &&
+              (!p.taskKey || !upperTaskKeys.has(p.taskKey))
+          )
+          mergedActivePipelines = [...aggregated.activePipelines, ...preservedPipelines].sort(
+            (a, b) => b.updatedAt - a.updatedAt
+          )
+
+          const activeOrUpperKeys = new Set([
+            ...Array.from(lowerKeys),
+            ...preservedPipelines.map((p) => p.pipelineKey)
+          ])
+          const completedKeys = new Set(aggregated.completedPipelines.map((p) => p.pipelineKey))
+          const preservedCompleted = (currentSnapshot.completedPipelines ?? []).filter(
+            (p) =>
+              !succeededBotIds.has(p.currentBotId) &&
+              !completedKeys.has(p.pipelineKey) &&
+              !activeOrUpperKeys.has(p.pipelineKey) &&
+              (!p.taskKey || !upperTaskKeys.has(p.taskKey)) &&
+              nowMs - p.completedAt <= COMPLETED_RETENTION_MS
+          )
+          mergedCompletedPipelines = [...aggregated.completedPipelines, ...preservedCompleted]
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+            .slice(0, MAX_COMPLETED_PIPELINES)
+        }
+
+        const nextSnapshot: InboxSnapshot = {
+          items: aggregated.items,
+          activePipelines: mergedActivePipelines,
+          completedPipelines: mergedCompletedPipelines,
+          lastSyncedAt: allBotsFailed ? currentSnapshot.lastSyncedAt : nowMs,
+          pollError,
+          partialWarnings,
+          pollIntervalSeconds: currentSettings.pollIntervalSeconds,
+          notificationsEnabled: currentSettings.notificationsEnabled
+        }
+        currentSnapshot = nextSnapshot
+        await safeStorageSet(
+          STORAGE_KEY_CACHED,
+          truncateSnapshotForCache(nextSnapshot) as unknown as JsonValue
+        )
+        await safeUpdateStatusBar(nextSnapshot)
+        if (!disposed) {
+          orca.panels.post('inbox.updated', nextSnapshot)
+        }
+        return nextSnapshot
+      })
+    } catch (err) {
+      if (disposed || lifecycleController.signal.aborted) {
+        return currentSnapshot
+      }
+      checkBudgetExceeded()
+      const errCode = shortErrorForLog(err)
+      orca.log(`needs-you-inbox: poll failed (${errCode})`)
+      const rawErrMsg = toUserErrorMessage(err)
+      const errMsg =
+        budgetExceeded && !rawErrMsg.includes('预算')
+          ? `轮询总耗时超过 ${pollTotalBudgetMs}ms 预算：${rawErrMsg}`
+          : rawErrMsg
+
+      return await withStateLock(async () => {
+        if (disposed || lifecycleController.signal.aborted) {
+          return currentSnapshot
+        }
+        let preservedItems = currentSnapshot.items
+        if (latestRepliedSnapshots) {
+          preservedItems = reconcileRepliedSnapshots(
+            preservedItems,
+            latestRepliedSnapshots,
+            now(),
+            { preserveMissing: true }
+          ).visibleItems
+        }
+        const nextSnapshot: InboxSnapshot = {
+          ...currentSnapshot,
+          items: preservedItems,
+          pollError: errMsg,
+          pollIntervalSeconds: currentSettings.pollIntervalSeconds,
+          notificationsEnabled: currentSettings.notificationsEnabled
+        }
+        currentSnapshot = nextSnapshot
+        try {
+          await safeStorageSet(
+            STORAGE_KEY_CACHED,
+            truncateSnapshotForCache(nextSnapshot) as unknown as JsonValue
+          )
+        } catch {
+          // Permission error already captured in pollError
+        }
+        await safeUpdateStatusBar(nextSnapshot)
+        if (!disposed) {
+          orca.panels.post('inbox.updated', nextSnapshot)
+        }
+        return nextSnapshot
+      })
+    } finally {
+      clearTimeout(budgetTimer)
+      lifecycleController.signal.removeEventListener('abort', onLifecycleAbort)
+      if (activePollController === controller) {
+        activePollController = null
+      }
+    }
+  }
+
+  const pollOnce = (): Promise<InboxSnapshot> => {
+    if (isCheckMode) {
+      return initializeState().then(() => currentSnapshot)
+    }
+    if (inFlightPoll) {
+      return inFlightPoll
+    }
+    inFlightPoll = runPoll().finally(() => {
+      inFlightPoll = null
+      scheduleNextPoll()
+    })
+    return inFlightPoll
+  }
+
+  const submitReply = (input: SubmitReplyInput, signal: AbortSignal): Promise<SubmitReplyResult> => {
+    if (
+      !input ||
+      typeof input.uid !== 'string' ||
+      !input.uid.trim() ||
+      typeof input.itemNumber !== 'number' ||
+      !Number.isFinite(input.itemNumber) ||
+      typeof input.botId !== 'string' ||
+      !input.botId.trim() ||
+      typeof input.chatId !== 'string' ||
+      !input.chatId.trim() ||
+      typeof input.submissionId !== 'string' ||
+      !input.submissionId.trim() ||
+      !Array.isArray(input.answers)
+    ) {
+      return Promise.reject(new InboxRpcError('invalid_params', '批复请求参数不完整。'))
+    }
+
+    // Validate non-empty answers or customText synchronously before acquiring per-item lock.
+    let summary: string
+    try {
+      summary = formatReplySummary(input)
+    } catch (err) {
+      return Promise.reject(err)
+    }
+
+    const uid = input.uid.trim()
+    const submissionId = input.submissionId.trim()
+
+    if (completedSubmissionIds.has(submissionId)) {
+      return initializeState().then(() => ({
+        ok: true as const,
+        snapshot: currentSnapshot
+      }))
+    }
+
+    const activeSubmission = inFlightSubmissionsByUid.get(uid)
+    if (activeSubmission) {
+      if (activeSubmission.submissionId === submissionId) {
+        return activeSubmission.promise
+      }
+      return Promise.reject(
+        new InboxRpcError('conflict', '该事项正在提交批复中，请勿重复提交。')
+      )
+    }
+
+    const commitAcceptedReply = async (
+      ackedVersion: number,
+      ackedAskEventId: string
+    ): Promise<InboxSnapshot> => {
+      return withStateLock(async () => {
+        const storedReplied = parseStoredRecord<RepliedSnapshotsMap[string]>(
+          await safeStorageGet(STORAGE_KEY_REPLIED)
+        )
+        const nextReplied = capRepliedSnapshots({
+          ...storedReplied,
+          [uid]: {
+            version: ackedVersion,
+            askEventId: ackedAskEventId,
+            repliedAt: now(),
+            summary
+          }
+        })
+        replyEpoch++
+        repliedEpochByUid.set(uid, replyEpoch)
+        latestRepliedSnapshots = nextReplied
+        await safeStorageSet(STORAGE_KEY_REPLIED, nextReplied as unknown as JsonValue)
+
+        const updatedSnapshot: InboxSnapshot = {
+          ...currentSnapshot,
+          items: currentSnapshot.items.filter((item) => item.uid !== uid)
+        }
+        currentSnapshot = updatedSnapshot
+        await safeStorageSet(
+          STORAGE_KEY_CACHED,
+          truncateSnapshotForCache(updatedSnapshot) as unknown as JsonValue
+        )
+        await safeUpdateStatusBar(updatedSnapshot)
+        if (!disposed) {
+          orca.panels.post('inbox.updated', updatedSnapshot)
+        }
+        return updatedSnapshot
+      })
+    }
+
+    const executeSubmit = async (): Promise<SubmitReplyResult> => {
+      await initializeState()
+
+      // Step 1: Optimistic lock check via live `orca bot item show`.
+      const showEnv = await runOrcaJson<RawItemShowResult>(
+        cliRunner,
+        ['bot', 'item', 'show', String(input.itemNumber), '--json'],
+        { timeoutMs: pollCliTimeoutMs, signal }
+      )
+      if (!showEnv.ok || !showEnv.result?.item) {
+        const code = showEnv.ok ? 'action_failed' : showEnv.error.code || 'action_failed'
+        if (code === 'not_found') {
+          void pollOnce()
+          throw new InboxRpcError('conflict', '该事项已不存在或已被移除，已刷新收件箱。')
+        }
+        throw new InboxRpcError('unavailable', '无法确认事项最新状态，草稿已保留，请稍后重试。')
+      }
+
+      const liveItem = showEnv.result.item
+      if (liveItem.status !== 'needs_you') {
+        orca.log(
+          `needs-you-inbox: submitReply #${input.itemNumber} status conflict (${String(liveItem.status)})`
+        )
+        void pollOnce()
+        throw new InboxRpcError(
+          'conflict',
+          `该事项已在其他会话中处理或关闭（当前状态：${String(liveItem.status)}），请查看最新状态。`
+        )
+      }
+
+      const liveVersion = typeof liveItem.version === 'number' ? liveItem.version : 1
+      const liveAskEventId = resolveLiveAskEventId(liveItem, showEnv.result.events, liveVersion)
+
+      if (liveVersion !== input.expectedVersion || liveAskEventId !== input.expectedAskEventId) {
+        orca.log(
+          `needs-you-inbox: submitReply #${input.itemNumber} version conflict (expected v${input.expectedVersion}, live v${liveVersion})`
+        )
+        void pollOnce()
+        throw new InboxRpcError(
+          'conflict',
+          '该事项已更新为新一轮提问，请查看最新问题后再批复。'
+        )
+      }
+
+      const preSendLastEventId =
+        typeof liveItem.lastEventId === 'string' ? liveItem.lastEventId.trim() : ''
+      const preSendEvents = showEnv.result.events ?? []
+      const preSendEventsCount = preSendEvents.length
+      const preSendEventIds = new Set(
+        preSendEvents
+          .map((ev) => (typeof ev?.id === 'string' ? ev.id.trim() : ''))
+          .filter(Boolean)
+      )
+
+      // Step 2: Send structured Owner decision message.
+      // Never pass `--retry-request` on an initial send: Orca reserves `--retry-request`
+      // strictly for replaying a host-issued requestId whose reply was lost/timed out.
+      const liveTitle =
+        typeof liveItem.title === 'string' && liveItem.title.trim()
+          ? liveItem.title.trim()
+          : `Item #${input.itemNumber}`
+      const message = buildOwnerReplyMessage(
+        { number: input.itemNumber, version: liveVersion, title: liveTitle },
+        input
+      )
+      const normalizedChatId = normalizeChatId(input.chatId)
+      const sessionTarget = `orca_session_id:${normalizedChatId}`
+      const freshSendArgs = ['agent', 'send', sessionTarget, message, '--json']
+
+      type SendAttemptOutcome =
+        | { status: 'accepted' }
+        | { status: 'agent_unknown' }
+        | { status: 'uncertain'; reason: 'no_receipt' | 'timeout' }
+        | { status: 'failed'; message: string }
+
+      const attemptSendOnce = async (): Promise<SendAttemptOutcome> => {
+        try {
+          const env = await runOrcaJson<unknown>(cliRunner, freshSendArgs, {
+            timeoutMs: SEND_CLI_TIMEOUT_MS,
+            signal
+          })
+          if (env.ok) {
+            return { status: 'accepted' }
+          }
+          if (env.error.code === 'agent_unknown') {
+            return { status: 'agent_unknown' }
+          }
+          if (env.error.code === 'runtime_timeout' || env.error.code === 'timeout') {
+            const replayId = extractReplayRequestId(env)
+            if (replayId) {
+              try {
+                const replayEnv = await runOrcaJson<unknown>(
+                  cliRunner,
+                  [
+                    'agent',
+                    'send',
+                    sessionTarget,
+                    message,
+                    '--retry-request',
+                    replayId,
+                    '--json'
+                  ],
+                  { timeoutMs: SEND_CLI_TIMEOUT_MS, signal }
+                )
+                if (replayEnv.ok) {
+                  return { status: 'accepted' }
+                }
+                if (isNoReceiptReplayError(replayEnv.error.code, replayEnv.error.message)) {
+                  return { status: 'uncertain', reason: 'no_receipt' }
+                }
+              } catch (replayErr) {
+                if (
+                  !(replayErr instanceof InboxRpcError && replayErr.code === 'timeout') ||
+                  disposed ||
+                  lifecycleController.signal.aborted ||
+                  signal.aborted
+                ) {
+                  throw replayErr
+                }
+              }
+            }
+            return { status: 'uncertain', reason: 'timeout' }
+          }
+          if (isNoReceiptReplayError(env.error.code, env.error.message)) {
+            return { status: 'uncertain', reason: 'no_receipt' }
+          }
+          return {
+            status: 'failed',
+            message: env.error.message || '批复投递失败，草稿已保留。'
+          }
+        } catch (err) {
+          if (
+            err instanceof InboxRpcError &&
+            err.code === 'timeout' &&
+            !disposed &&
+            !lifecycleController.signal.aborted &&
+            !signal.aborted
+          ) {
+            return { status: 'uncertain', reason: 'timeout' }
+          }
+          throw err
+        }
+      }
+
+      let outcome = await attemptSendOnce()
+
+      if (outcome.status === 'agent_unknown') {
+        orca.log(`needs-you-inbox: agent_unknown for #${input.itemNumber}, reopening chat`)
+        const openEnv = await runOrcaJson<unknown>(
+          cliRunner,
+          ['bot', 'chats', 'open', normalizedChatId, '--bot', input.botId, '--json'],
+          { timeoutMs: pollCliTimeoutMs, signal }
+        )
+        if (!openEnv.ok) {
+          throw new InboxRpcError(
+            'unavailable',
+            '原会话未加载且自动唤起失败，草稿已保留，请点击「打开原会话」核查。'
+          )
+        }
+        outcome = await attemptSendOnce()
+        if (outcome.status === 'agent_unknown' || outcome.status === 'failed') {
+          throw new InboxRpcError(
+            'unavailable',
+            '原会话重连后仍无法投递批复，草稿已保留，请稍后重试。'
+          )
+        }
+      } else if (outcome.status === 'failed') {
+        throw new InboxRpcError('unavailable', outcome.message)
+      }
+
+      // Step 2b: Reconcile uncertain outcomes (`retry_not_replayable` / `no receipt to replay` / CLI timeout).
+      if (outcome.status === 'uncertain') {
+        orca.log(
+          `needs-you-inbox: submitReply #${input.itemNumber} uncertain (${outcome.reason}), reconciling live state`
+        )
+        invalidateShowCacheForUid(uid)
+
+        let recShowEnv: Awaited<ReturnType<typeof runOrcaJson<RawItemShowResult>>>
+        try {
+          recShowEnv = await runOrcaJson<RawItemShowResult>(
+            cliRunner,
+            ['bot', 'item', 'show', String(input.itemNumber), '--json'],
+            { timeoutMs: pollCliTimeoutMs, signal }
+          )
+        } catch {
+          throw new InboxRpcError(
+            'timeout',
+            '批复状态未确认且回查失败；已重置请求标识并保留所选内容，请刷新收件箱或打开原会话核查后重试。'
+          )
+        }
+
+        if (!recShowEnv.ok && recShowEnv.error.code === 'not_found') {
+          const updatedSnapshot = await commitAcceptedReply(liveVersion, liveAskEventId)
+          rememberCompletedSubmission(submissionId)
+          void pollOnce()
+          return {
+            ok: true as const,
+            reconciled: true,
+            notice: `已回查确认事项 #${input.itemNumber} 状态已更新，批复已生效。`,
+            snapshot: updatedSnapshot
+          }
+        }
+
+        if (recShowEnv.ok && recShowEnv.result?.item) {
+          const afterItem = recShowEnv.result.item
+          if (afterItem.status !== 'needs_you') {
+            const updatedSnapshot = await commitAcceptedReply(liveVersion, liveAskEventId)
+            rememberCompletedSubmission(submissionId)
+            void pollOnce()
+            orca.log(
+              `needs-you-inbox: submitReply #${input.itemNumber} reconciled as applied (status=${String(afterItem.status)})`
+            )
+            return {
+              ok: true as const,
+              reconciled: true,
+              notice: `已回查确认事项 #${input.itemNumber} 状态已更新，批复已生效。`,
+              snapshot: updatedSnapshot
+            }
+          }
+
+          const afterVersion = typeof afterItem.version === 'number' ? afterItem.version : 1
+          const afterAskEventId = resolveLiveAskEventId(
+            afterItem,
+            recShowEnv.result.events,
+            afterVersion
+          )
+          const afterLastEventId =
+            typeof afterItem.lastEventId === 'string' ? afterItem.lastEventId.trim() : ''
+          const afterEvents = recShowEnv.result.events ?? []
+          const hasNewEvent =
+            afterEvents.length > preSendEventsCount ||
+            afterEvents.some(
+              (ev) =>
+                typeof ev?.id === 'string' &&
+                ev.id.trim() !== '' &&
+                !preSendEventIds.has(ev.id.trim())
+            )
+          const itemUpdated =
+            afterVersion !== liveVersion ||
+            Boolean(afterLastEventId && afterLastEventId !== preSendLastEventId) ||
+            hasNewEvent
+
+          if (itemUpdated) {
+            if (afterAskEventId === liveAskEventId) {
+              const updatedSnapshot = await commitAcceptedReply(afterVersion, afterAskEventId)
+              rememberCompletedSubmission(submissionId)
+              void pollOnce()
+              orca.log(
+                `needs-you-inbox: submitReply #${input.itemNumber} reconciled as applied (v${afterVersion})`
+              )
+              return {
+                ok: true as const,
+                reconciled: true,
+                notice: `已回查确认事项 #${input.itemNumber} 已记录更新，批复已生效。`,
+                snapshot: updatedSnapshot
+              }
+            }
+
+            const refreshed = await pollOnce()
+            rememberCompletedSubmission(submissionId)
+            return {
+              ok: true as const,
+              reconciled: true,
+              notice: `已回查确认事项 #${input.itemNumber} 已推进至最新状态，列表已刷新。`,
+              snapshot: refreshed
+            }
+          }
+
+          // Item has not mutated yet (Bot turn may still be running): check chat transcript best-effort.
+          const storedReplied = parseStoredRecord<RepliedSnapshotsMap[string]>(
+            await safeStorageGet(STORAGE_KEY_REPLIED)
+          )
+          const priorSameReply =
+            storedReplied[uid]?.version === liveVersion &&
+            storedReplied[uid]?.summary === summary
+          if (!priorSameReply) {
+            try {
+              const readEnv = await runOrcaJson<{
+                entries?: Array<{ kind?: unknown; role?: unknown; text?: unknown }>
+              }>(
+                cliRunner,
+                ['agent', 'read', sessionTarget, '--limit', '20', '--json'],
+                { timeoutMs: pollCliTimeoutMs, signal }
+              )
+              const deliveredToChat =
+                readEnv.ok &&
+                Array.isArray(readEnv.result?.entries) &&
+                readEnv.result.entries.some(
+                  (entry) =>
+                    entry?.kind === 'message' &&
+                    entry?.role === 'user' &&
+                    entry?.text === message
+                )
+              if (deliveredToChat) {
+                const updatedSnapshot = await commitAcceptedReply(liveVersion, liveAskEventId)
+                rememberCompletedSubmission(submissionId)
+                orca.log(
+                  `needs-you-inbox: submitReply #${input.itemNumber} reconciled via chat transcript`
+                )
+                return {
+                  ok: true as const,
+                  reconciled: true,
+                  notice: `已回查确认批复消息已投递至会话（事项 #${input.itemNumber}），批复已生效。`,
+                  snapshot: updatedSnapshot
+                }
+              }
+            } catch {
+              // Ignore optional chat transcript check failures and fall through to not-applied diagnostic.
+            }
+          }
+        } else {
+          throw new InboxRpcError(
+            'timeout',
+            '批复状态未确认且回查失败；已重置请求标识并保留所选内容，请刷新收件箱或打开原会话核查后重试。'
+          )
+        }
+
+        // Confirmed NOT applied: do not cache submissionId or Pending-Ack so the user can safely retry with a fresh request.
+        if (outcome.reason === 'no_receipt') {
+          throw new InboxRpcError(
+            'action_failed',
+            '批复请求凭证失效，已回查确认该事项尚未生效；已重置请求标识并保留所选内容，请重新点击提交。'
+          )
+        }
+        throw new InboxRpcError(
+          'timeout',
+          '批复投递超时，已回查确认该事项尚未生效；已重置请求标识并保留所选内容，请重新提交重试。'
+        )
+      }
+
+      // Step 3: Serialized optimistic removal & Pending-Ack snapshot persistence.
+      const nextSnapshot = await commitAcceptedReply(liveVersion, liveAskEventId)
+      rememberCompletedSubmission(submissionId)
+      orca.log(`needs-you-inbox: submitReply #${input.itemNumber} (v${liveVersion}) accepted`)
+      return { ok: true as const, snapshot: nextSnapshot }
+    }
+
+    const promise = executeSubmit().finally(() => {
+      if (inFlightSubmissionsByUid.get(uid)?.promise === promise) {
+        inFlightSubmissionsByUid.delete(uid)
+      }
+    })
+    inFlightSubmissionsByUid.set(uid, { submissionId, promise })
+    return promise
+  }
+
+  const openChat = async (botId: string, chatId: string, signal: AbortSignal) => {
+    const cleanBotId = typeof botId === 'string' ? botId.trim() : ''
+    const cleanChatId = typeof chatId === 'string' ? normalizeChatId(chatId) : ''
+    if (!cleanBotId || !cleanChatId) {
+      throw new InboxRpcError(
+        'invalid_params',
+        '该节点暂无可跳转的具体子会话记录，无法精准打开。'
+      )
+    }
+    const env = await runOrcaJson<unknown>(
+      cliRunner,
+      ['bot', 'chats', 'open', cleanChatId, '--bot', cleanBotId, '--focus', '--json'],
+      { timeoutMs: pollCliTimeoutMs, signal }
+    )
+    if (!env.ok) {
+      throw new InboxRpcError(
+        'unavailable',
+        '原具体子会话已失效或不可用，未自动切换至默认会话，请检查该 Bot 会话列表。'
+      )
+    }
+    return { ok: true as const }
+  }
+
+  const focusWorker = async (
+    input: FocusWorkerInput,
+    signal: AbortSignal
+  ): Promise<FocusWorkerResult> => {
+    const terminalHandle =
+      typeof input?.terminalHandle === 'string' ? input.terminalHandle.trim() : ''
+    const worktreeId = typeof input?.worktreeId === 'string' ? input.worktreeId.trim() : ''
+    const workspaceKind = input?.workspaceKind
+
+    if (terminalHandle) {
+      try {
+        const termEnv = await runOrcaJson<unknown>(
+          cliRunner,
+          ['terminal', 'switch', '--terminal', terminalHandle, '--json'],
+          { timeoutMs: pollCliTimeoutMs, signal }
+        )
+        if (termEnv.ok) {
+          return { ok: true, method: 'terminal' }
+        }
+      } catch (err) {
+        if (disposed || lifecycleController.signal.aborted || signal.aborted) {
+          throw err
+        }
+      }
+    }
+
+    if (worktreeId && workspaceKind === 'worktree') {
+      const wtEnv = await runOrcaJson<unknown>(
+        cliRunner,
+        ['worktree', 'activate', '--worktree', worktreeId, '--json'],
+        { timeoutMs: pollCliTimeoutMs, signal }
+      )
+      if (wtEnv.ok) {
+        return { ok: true, method: 'worktree' }
+      }
+    }
+
+    throw new InboxRpcError(
+      'unavailable',
+      '当前 Worker 暂无可聚焦终端句柄（或属于文件夹工作区），请在 Orca 侧边栏手动打开。'
+    )
+  }
+
+  const openInboxPanel = async (signal: AbortSignal): Promise<void> => {
+    if (isCheckMode) {
+      return
+    }
+    try {
+      if (!cachedPluginKey) {
+        const listEnv = await runOrcaJson<PluginListResult>(
+          cliRunner,
+          ['plugin', 'list', '--json'],
+          { timeoutMs: pollCliTimeoutMs, signal }
+        )
+        if (listEnv.ok) {
+          const match = (listEnv.result?.plugins ?? []).find((p) =>
+            p.panels?.some((panel) => panel?.id === PANEL_ID)
+          )
+          if (typeof match?.pluginKey === 'string' && match.pluginKey.trim()) {
+            cachedPluginKey = match.pluginKey.trim()
+          }
+        }
+      }
+      if (cachedPluginKey) {
+        const openEnv = await runOrcaJson<unknown>(
+          cliRunner,
+          ['plugin', 'open', cachedPluginKey, '--panel', PANEL_ID, '--json'],
+          { timeoutMs: pollCliTimeoutMs, signal }
+        )
+        if (!openEnv.ok && openEnv.error.code !== 'no_workspace') {
+          orca.log(`needs-you-inbox: plugin open failed (${openEnv.error.code ?? 'unknown'})`)
+        }
+      }
+    } catch (err) {
+      orca.log(`needs-you-inbox: plugin open error (${shortErrorForLog(err)})`)
+    } finally {
+      if (!disposed) {
+        void pollOnce()
+      }
+    }
+  }
+
+  const getBotAvatars = async (input?: GetBotAvatarsInput): Promise<GetBotAvatarsResult> => {
+    const requestedIds =
+      Array.isArray(input?.botIds) && input.botIds.length > 0
+        ? new Set(
+            input.botIds
+              .map((id) => (typeof id === 'string' ? id.trim() : ''))
+              .filter(Boolean)
+          )
+        : null
+
+    let dirents: fs.Dirent[]
+    try {
+      dirents = await fs.readdir(botsRootDir, { withFileTypes: true })
+    } catch {
+      return { avatars: {} }
+    }
+
+    const botDirs = dirents.filter((d) => d.isDirectory())
+    const loaded = await mapWithConcurrency(botDirs, AVATAR_CONCURRENCY, async (dirent) => {
+      if (disposed || lifecycleController.signal.aborted) {
+        return null
+      }
+      const dirPath = path.join(botsRootDir, dirent.name)
+      const botJsonPath = path.join(dirPath, 'bot.json')
+      let botId = ''
+      try {
+        const rawJson = await fs.readFile(botJsonPath, 'utf8')
+        const parsed = JSON.parse(rawJson) as { id?: unknown }
+        botId = typeof parsed?.id === 'string' ? parsed.id.trim() : ''
+      } catch {
+        return null
+      }
+      if (!botId) {
+        return null
+      }
+      if (requestedIds && !requestedIds.has(botId)) {
+        return null
+      }
+
+      const avatarPath = path.join(dirPath, 'avatar.png')
+      let st: Awaited<ReturnType<typeof fs.stat>>
+      try {
+        st = await fs.stat(avatarPath)
+      } catch {
+        return null
+      }
+      if (!st.isFile() || st.size <= 0) {
+        return null
+      }
+
+      const cached = avatarMemoryCache.get(avatarPath)
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+        return { botId, dataUri: cached.dataUri }
+      }
+
+      let pngBytes: ReturnType<typeof Buffer.from> | null = null
+      if (st.size > AVATAR_THUMBNAIL_THRESHOLD_BYTES && avatarThumbnailer) {
+        const tmpFile = path.join(
+          os.tmpdir(),
+          `orca-ny-avatar-${process.pid}-${Date.now()}-${++avatarTempCounter}.png`
+        )
+        try {
+          await avatarThumbnailer(avatarPath, tmpFile)
+          const thumbBuf = await fs.readFile(tmpFile)
+          if (isValidPngBuffer(thumbBuf)) {
+            pngBytes = thumbBuf
+          }
+        } catch {
+          // Graceful fallback to original file below
+        } finally {
+          await fs.unlink(tmpFile).catch(() => {})
+        }
+      }
+
+      if (!pngBytes && st.size <= AVATAR_MAX_FALLBACK_BYTES) {
+        try {
+          const rawBuf = await fs.readFile(avatarPath)
+          if (isValidPngBuffer(rawBuf)) {
+            pngBytes = rawBuf
+          }
+        } catch {
+          return null
+        }
+      }
+
+      if (!pngBytes) {
+        return null
+      }
+
+      const dataUri = `data:image/png;base64,${pngBytes.toString('base64')}`
+      avatarMemoryCache.set(avatarPath, {
+        mtimeMs: st.mtimeMs,
+        size: st.size,
+        dataUri
+      })
+      return { botId, dataUri }
+    })
+
+    const avatars: Record<string, string> = {}
+    for (const item of loaded) {
+      if (item) {
+        avatars[item.botId] = item.dataUri
+      }
+    }
+    return { avatars }
+  }
+
+  // Register panel RPC handlers.
+  disposables.push(
+    orca.panels.handle('inbox.getState', async () => {
+      await initializeState()
+      return currentSnapshot
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('inbox.refresh', async () => {
+      return pollOnce()
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('inbox.submitReply', async (input, context) => {
+      return submitReply(input, context.signal)
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('inbox.openChat', async (input, context) => {
+      return openChat(input.botId, input.chatId, context.signal)
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('inbox.focusWorker', async (input, context) => {
+      return focusWorker(input, context.signal)
+    })
+  )
+
+  disposables.push(
+    orca.panels.handle('inbox.getBotAvatars', async (input) => {
+      return getBotAvatars(input)
+    })
+  )
+
+  const setPollInterval = async (input: SetPollIntervalInput): Promise<SetPollIntervalResult> => {
+    const nextSec = input?.pollIntervalSeconds
+    if (!isValidPollInterval(nextSec)) {
+      throw new InboxRpcError(
+        'invalid_params',
+        `不支持的刷新间隔：${String(nextSec)}（可选值：${VALID_POLL_INTERVALS.join(', ')} 秒）。`
+      )
+    }
+    await initializeState()
+    await orca.settings.set('pollIntervalSeconds', nextSec)
+    await withStateLock(async () => {
+      if (disposed) {
+        return
+      }
+      currentSettings = {
+        ...currentSettings,
+        pollIntervalSeconds: nextSec
+      }
+      currentSnapshot = {
+        ...currentSnapshot,
+        pollIntervalSeconds: nextSec
+      }
+      await safeStorageSet(
+        STORAGE_KEY_CACHED,
+        truncateSnapshotForCache(currentSnapshot) as unknown as JsonValue
+      )
+      if (!disposed) {
+        orca.panels.post('inbox.updated', currentSnapshot)
+      }
+    })
+    scheduleNextPoll()
+    return {
+      ok: true,
+      pollIntervalSeconds: nextSec,
+      snapshot: currentSnapshot
+    }
+  }
+
+  disposables.push(
+    orca.panels.handle('inbox.setPollInterval', async (input) => {
+      return setPollInterval(input)
+    })
+  )
+
+  // Register global commands.
+  disposables.push(
+    orca.commands.register(COMMAND_OPEN_INBOX, async (_args, context) => {
+      await openInboxPanel(context.signal)
+      return { ok: true }
+    })
+  )
+
+  disposables.push(
+    orca.commands.register(COMMAND_REFRESH_INBOX, async () => {
+      return pollOnce()
+    })
+  )
+
+  // Listen to settings changes for hot reload without restart.
+  disposables.push(
+    orca.settings.onDidChange(() => {
+      if (disposed) {
+        return
+      }
+      void (async () => {
+        try {
+          const nextSettings = await loadSettings()
+          await withStateLock(async () => {
+            if (disposed) {
+              return
+            }
+            currentSnapshot = {
+              ...currentSnapshot,
+              pollIntervalSeconds: nextSettings.pollIntervalSeconds,
+              notificationsEnabled: nextSettings.notificationsEnabled
+            }
+            await safeStorageSet(
+              STORAGE_KEY_CACHED,
+              truncateSnapshotForCache(currentSnapshot) as unknown as JsonValue
+            )
+            if (!disposed) {
+              orca.panels.post('inbox.updated', currentSnapshot)
+            }
+          })
+          scheduleNextPoll()
+        } catch (err) {
+          orca.log(`needs-you-inbox: settings reload failed (${shortErrorForLog(err)})`)
+        }
+      })()
+    })
+  )
+
+  const teardown = (): void => {
+    disposed = true
+    lifecycleController.abort()
+    clearPollTimer()
+    if (activePollController) {
+      activePollController.abort()
+      activePollController = null
+    }
+    while (disposables.length > 0) {
+      const d = disposables.pop()
+      try {
+        d?.dispose()
+      } catch {
+        // Ignore disposal errors during shutdown.
+      }
+    }
+    activeTeardowns.delete(teardown)
+  }
+
+  activeTeardowns.add(teardown)
+
+  // Kick off initial state hydration and first poll asynchronously.
+  if (isCheckMode) {
+    void initializeState()
+  } else {
+    void pollOnce()
+  }
+
+  return teardown
+}
+
+export default function activate(orca: OrcaWorkerApi): void {
+  createInboxWorker(orca, testDepsOverride)
+}
+
+export function deactivate(): void {
+  for (const teardown of Array.from(activeTeardowns)) {
+    teardown()
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 2,
+  "execution": "sandboxed-ui",
+  "publisher": "pr1p",
+  "id": "mermaid-editor",
+  "name": "Mermaid Editor",
+  "version": "0.3.2",
+  "description": "Editable Mermaid diagrams with live rendering: chart, split, and source views. Works with the Mermaid view toggle on .mmd files.",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Split view: .mmd source beside the live-rendered diagram"
+  },
+  "engines": {
+    "orca": ">=1.4.245"
+  },
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "mermaid",
+        "title": "Mermaid",
+        "extensions": [
+          ".mmd",
+          ".mermaid"
+        ],
+        "entry": "editor/index.html",
+        "priority": "default",
+        "contentKind": "text"
+      }
+    ]
+  }
+}

@@ -1,0 +1,176 @@
+{
+  "manifestVersion": 2,
+  "id": "session-check",
+  "name": "Session Check",
+  "version": "1.4.0",
+  "description": "See at a glance which of your Orca worktrees still have uncommitted files, unpushed commits, stashes or a running agent, and which sessions are safe to close. Status bar count, a notification when an agent leaves open work, and a warning for files named like secrets that are not ignored. Optionally the state of each branch's GitHub pull request or GitLab merge request. One click shows a worktree's page locally. Read-only for your repositories, no network unless you turn the pull request state on.",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "session-check",
+        "title": "Session Check",
+        "icon": "layers",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "refresh",
+        "title": "Session Check: Rescan worktrees"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "sessions",
+        "text": "Sessions",
+        "icon": "layers",
+        "tone": "neutral",
+        "tooltip": "Session Check: worktrees with uncommitted files",
+        "command": "refresh"
+      }
+    ],
+    "settings": [
+      {
+        "key": "baseBranch",
+        "title": "Base branch",
+        "description": "Branch that counts as \"already merged\", for example origin/main. Leave empty to detect it from origin/HEAD.",
+        "type": "string",
+        "default": "",
+        "placeholder": "origin/main"
+      },
+      {
+        "key": "intervalSeconds",
+        "title": "Refresh interval (seconds)",
+        "description": "How often the open panel rescans, 10 to 300.",
+        "type": "number",
+        "default": 30
+      },
+      {
+        "key": "backgroundSeconds",
+        "title": "Background refresh (seconds)",
+        "description": "How often the status bar count is refreshed without the panel, 30 to 600. 0 turns it off (agent and workspace events still update it).",
+        "type": "number",
+        "default": 120
+      },
+      {
+        "key": "notifyOnAgentDone",
+        "title": "Notify when an agent finishes",
+        "description": "Desktop notification when an agent in a worktree finishes and the worktree still has uncommitted files, new files or unpushed commits. At most one per worktree every 10 minutes.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "warnSensitive",
+        "title": "Warn about sensitive files",
+        "description": "Warn when a worktree has files named like secrets (.env, private keys, credentials) that git does not ignore or that are tracked already, and junk such as node_modules. Judged by the file name only, contents are never read.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "showPullRequests",
+        "title": "Show pull and merge requests",
+        "description": "Show the state of each branch's GitHub pull request or GitLab merge request: open, draft, merged or closed. Asks the GitHub CLI (gh) or the GitLab CLI (glab), which must be installed and logged in, at most every 5 minutes per worktree. The only setting that uses the network.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "language",
+        "title": "Language",
+        "description": "Language of the panel, the status bar and the notification. Automatic follows Orca's language and falls back to English.",
+        "type": "string",
+        "default": "auto",
+        "enum": [
+          "auto",
+          "en",
+          "de",
+          "es",
+          "ko"
+        ],
+        "enumLabels": [
+          "Automatic",
+          "English",
+          "Deutsch",
+          "Español",
+          "한국어"
+        ]
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      },
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      },
+      {
+        "on": "agent.status.changed"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ],
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "The Session Check panel in Orca's sidebar: the current session on top, then worktrees grouped by uncommitted files, check first and can close"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-overview.png",
+      "alt": "Current session pinned on top, then worktrees grouped by status with colored chips for changed, unpushed and untracked files",
+      "caption": "Which worktrees still have open work"
+    },
+    {
+      "path": "assets/screenshot-alerts.png",
+      "alt": "A status bar item reading Sessions 3 open with a tooltip listing the worktrees, and a desktop notification that an agent finished and left uncommitted files",
+      "caption": "See it without opening the panel"
+    },
+    {
+      "path": "assets/screenshot-details.png",
+      "alt": "One worktree card opened: chips, lines changed, the changed files in plain words and the unpushed commits",
+      "caption": "Open a card, see what is inside"
+    },
+    {
+      "path": "assets/screenshot-verdicts.png",
+      "alt": "The four verdicts: keep open, check first, can close and not checked, each with example chips",
+      "caption": "Know what you can close"
+    },
+    {
+      "path": "assets/screenshot-languages.png",
+      "alt": "The same panel in English, German and Spanish",
+      "caption": "English, Deutsch, Español"
+    },
+    {
+      "path": "assets/screenshot-access.png",
+      "alt": "Why Full access: read-only, repositories are untrusted, no network, almost nothing stored",
+      "caption": "What Full access means here"
+    }
+  ]
+}
