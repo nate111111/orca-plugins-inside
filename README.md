@@ -6,6 +6,7 @@ unchanged from its source repository at a pinned commit, with its own license.
 - `PLUGINS.md`: full details per plugin (source, commit, version, level, Orca version, license, capabilities, code check).
 - `plugins.json`: the same data, machine-readable.
 - `plugins/<owner>__<repo>/`: the plugin source. Git metadata, `.github` and `node_modules` were left out.
+- `docs/Orca plugins for inside.md` and `.docx`: the explanation doc, exported from the project doc.
 
 Checked on 2026-12-14. The online version of this write-up is the project doc "Orca plugins for inside".
 
