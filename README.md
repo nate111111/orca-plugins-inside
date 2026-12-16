@@ -7,6 +7,7 @@ unchanged from its source repository at a pinned commit, with its own license.
 - `plugins.json`: the same data, machine-readable.
 - `plugins/<owner>__<repo>/`: the plugin source. Git metadata, `.github` and `node_modules` were left out.
 - `docs/Orca plugins for inside.md` and `.docx`: the explanation doc, exported from the project doc.
+- `plugins/intel__browser-tools/`: our own plugin, **Browser Tools MCP**: T3-style browser tools for agents on Orca's browser pane. Why and how: `docs/Browser Tools MCP brief.md`. It is not one of the 31 checked plugins.
 
 Checked on 2026-12-14. The online version of this write-up is the project doc "Orca plugins for inside".
 

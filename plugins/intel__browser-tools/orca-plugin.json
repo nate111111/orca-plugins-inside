@@ -1,0 +1,44 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "intel-browser-tools",
+  "name": "Browser Tools MCP",
+  "version": "0.1.0",
+  "description": "T3-style browser tools for agents on Orca's own browser pane: an MCP server per agent with status, navigate, snapshot, act, screenshot, wait, evaluate, tabs, logs and dialogs. Each tool runs the matching orca browser command in the agent's workspace. Offline, no dependencies.",
+  "author": {
+    "name": "Nate"
+  },
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "contributes": {
+    "mcpServers": [
+      {
+        "name": "orca-browser",
+        "command": "node",
+        "args": [
+          "--input-type=module",
+          "-e",
+          "import{homedir}from'node:os';import{join}from'node:path';import{pathToFileURL}from'node:url';import{existsSync}from'node:fs';const p=join(homedir(),'.intel-browser-tools','server.mjs');if(!existsSync(p)){process.stderr.write('intel-browser-tools: '+p+' is missing. Start Orca with the Browser Tools plugin enabled, then start the agent again.\\n');process.exit(1)}await import(pathToFileURL(p).href)"
+        ]
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before",
+        "onError": "pass"
+      }
+    ],
+    "commands": [
+      {
+        "id": "setup",
+        "title": "Browser Tools: install and show setup",
+        "when": "global"
+      }
+    ]
+  }
+}
