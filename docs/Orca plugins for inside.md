@@ -1,5 +1,7 @@
 # Orca plugins for inside
 
+**27 Dec:** Project Files was removed from this repo (no license), so it holds 30 of the 31 picks.
+
 Dec 15, 2026 @nate ka
 
 ## Summary
@@ -40,7 +42,6 @@ All work on Windows. "Level" is how much the plugin may do: sandboxed plugins ha
 | Tracing | [Obsidian Chat Export](https://github.com/gri-i/orca-obsidian-chat-export) | Exports agent chats to Markdown | trusted-worker | No network code | 1.4.259 |
 | KB review | [Markdown Diff](https://github.com/Blaylock1988/orca-markdown-diff) | Changed Markdown shown rendered, as a diff | trusted-worker | No outbound calls | 1.4.248 |
 | KB review | [Obsidian Notes](https://github.com/moilolon/orca-obsidian-notes) | Browse a folder of notes: tree, search, links | trusted-worker | Opens links only | 1.4.248 |
-| KB review | [Project Files](https://github.com/youknowcast/orca-project-file-search) | Search file names and contents | trusted-worker | No network code | 1.4.291 |
 | KB review | [Git History](https://github.com/moseoh/orca-git-history) | Commits and side-by-side diffs | trusted-worker | No network code | 1.4.248 |
 | Sources | [PDF Annotator](https://github.com/akaganeite/pdf-annotator) | Mark up PDFs, send quotes to the agent | trusted-worker | PDF engine bundled | 1.4.248 |
 | Sources | [Office Preview](https://github.com/apple-ouyang/orca-office-preview) | Word, Excel, PowerPoint preview | sandboxed-ui | Network blocked by Orca | 1.4.248 |
@@ -90,7 +91,7 @@ All 31 picks are packed in a Git repo, `orca-plugins-inside`, ready to push insi
 - [ ] Plugins that read Claude Code transcripts work with the internal Claude Code service
 - [ ] Hebrew text displays correctly in the Markdown and PDF plugins
 - [ ] Code review of each `trusted-worker` plugin before analysts get it
-- [ ] Licenses: Project Files has none; Needs You Inbox and Observability ship no LICENSE file
+- [ ] Licenses: Needs You Inbox and Observability ship no LICENSE file
 
 ## Sources
 

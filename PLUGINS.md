@@ -19,7 +19,6 @@ Generated from each plugin's `orca-plugin.json` and the code check of 2026-12-14
 | Tracing | Obsidian Chat Export | Exports agent chats to Markdown | `plugins/gri-i__orca-obsidian-chat-export` | [repo](https://github.com/gri-i/orca-obsidian-chat-export) | `1b915d6899` (2026-12-06) | 0.3.2 | trusted-worker | >=1.4.259 | MIT | No network code |
 | KB review | Markdown Diff | Changed Markdown shown rendered, as a diff | `plugins/Blaylock1988__orca-markdown-diff` | [repo](https://github.com/Blaylock1988/orca-markdown-diff) | `9384d2d164` (2026-12-06) | 0.3.0 | trusted-worker | >=1.4.248 | see LICENSE file | No outbound calls (fetch is an internal method) |
 | KB review | Obsidian Notes | Browse a folder of notes: tree, search, links | `plugins/moilolon__orca-obsidian-notes` | [repo](https://github.com/moilolon/orca-obsidian-notes) | `3cb1f893ac` (2026-12-14) | 0.22.3 | trusted-worker | >=1.4.248 | MIT | Opens links in a browser only |
-| KB review | Project Files | Search file names and contents | `plugins/youknowcast__orca-project-file-search` | [repo](https://github.com/youknowcast/orca-project-file-search) | `24ffe6a064` (2026-12-08) | 0.2.0 | trusted-worker | >=1.4.291 | NONE FOUND | No network code |
 | KB review | Git History | Commits and side-by-side diffs | `plugins/moseoh__orca-git-history` | [repo](https://github.com/moseoh/orca-git-history) | `82aa5412f5` (2026-11-05) | 0.1.2 | trusted-worker | >=1.4.248 | MIT | No network code |
 | Sources | PDF Annotator | Mark up PDFs, send quotes to the agent | `plugins/akaganeite__pdf-annotator` | [repo](https://github.com/akaganeite/pdf-annotator) | `3e26e66b39` (2026-12-14) | 0.1.0 | trusted-worker | >=1.4.248 | MIT | pdf.js bundled in editor/vendor; worker loaded from local file |
 | Sources | Office Preview | Word, Excel, PowerPoint preview | `plugins/apple-ouyang__orca-office-preview` | [repo](https://github.com/apple-ouyang/orca-office-preview) | `8c3c505986` (2026-12-04) | 1.0.1 | sandboxed-ui | >=1.4.248 | MIT | Sandboxed: Orca blocks network |
@@ -55,7 +54,6 @@ Orca shows these when you approve a plugin. `workspace:write`, `terminal:send` a
 - **Obsidian Chat Export** (`obsidian-chat-export`): workspace:read, agent:read, history:read, storage:own, settings:own, notifications:show. Adds: commands, events, panels, settings, statusBarItems.
 - **Markdown Diff** (`markdown-diff`): workspace:read, storage:own. Adds: panels.
 - **Obsidian Notes** (`notes`): storage:own, workspace:read, agent:read, agent:launch, terminal:send. Adds: commands, keybindings, panels.
-- **Project Files** (`project-file-search`): workspace:read, workspace:write, storage:own. Adds: panels.
 - **Git History** (`git-history`): workspace:read, workspace:write, storage:own. Adds: customEditors, newFiles.
 - **PDF Annotator** (`pdf-annotator`): workspace:read, agent:read, terminal:send, storage:own, notifications:show. Adds: customEditors.
 - **Office Preview** (`office-preview`): none. Adds: customEditors.
@@ -89,7 +87,6 @@ Orca shows these when you approve a plugin. `workspace:write`, `terminal:send` a
 - **Obsidian Chat Export**: Exports Orca and coding agent chats (Antigravity, Codex, OpenCode, Claude Code) to Markdown notes in your Obsidian vault, grouped by project.
 - **Markdown Diff**: Shows a workspace branch's changed Markdown files rendered, with removed text in red and added text in green.
 - **Obsidian Notes**: Read the notes of an Obsidian vault in Orca's sidebar: folder tree, search, callouts and [[links]], with the open note filling the panel.
-- **Project Files**: Pick any local project, search its file names or contents, and open the chosen file in Orca's editor from a bot chat.
 - **Git History**: Git history in an editor tab: commits, changed files and side-by-side diffs for your workspace or one file.
 - **PDF Annotator**: View PDFs, select text to build a batch annotation queue, and send all quotes & comments directly to your active Orca Chat or CLI agent.
 - **Office Preview**: Preview Word (.docx, .docm), Excel (.xlsx, .xlsm), and PowerPoint (.pptx, .pptm) files offline inside Orca editor tabs.

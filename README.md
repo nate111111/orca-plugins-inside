@@ -1,13 +1,13 @@
 # Orca plugins for inside
 
-31 Orca plugins for the agent-led research setup. None showed outbound network code. Each one is copied
+30 Orca plugins for the agent-led research setup. None showed outbound network code. Each one is copied
 unchanged from its source repository at a pinned commit, with its own license.
 
 - `PLUGINS.md`: full details per plugin (source, commit, version, level, Orca version, license, capabilities, code check).
 - `plugins.json`: the same data, machine-readable.
 - `plugins/<owner>__<repo>/`: the plugin source. Git metadata, `.github` and `node_modules` were left out.
 - `docs/Orca plugins for inside.md` and `.docx`: the explanation doc, exported from the project doc.
-- `plugins/intel__browser-tools/`: our own plugin, **Browser Tools MCP**: T3-style browser tools for agents on Orca's browser pane. Why and how: `docs/Browser Tools MCP brief.md`. It is not one of the 31 checked plugins.
+- `plugins/intel__browser-tools/`: our own plugin, **Browser Tools MCP**: T3-style browser tools for agents on Orca's browser pane. Why and how: `docs/Browser Tools MCP brief.md`. It is not one of the 30 checked plugins.
 
 Checked on 2026-12-14. The online version of this write-up is the project doc "Orca plugins for inside".
 
@@ -43,7 +43,7 @@ Orca 1.4.220 to 1.4.291 (column "Needs Orca").
 | --- | --- |
 | Human review | Decision Gate, Decision Queue, Agent Inbox, Needs You Inbox, Gate Inbox, Agent Relay, Commit Review, Turn Diff Review |
 | Tracing | Claude Trajectory, Observability, Threadbrief, Pitwall, Obsidian Chat Export |
-| KB review | Markdown Diff, Obsidian Notes, Project Files, Git History |
+| KB review | Markdown Diff, Obsidian Notes, Git History |
 | Sources | PDF Annotator, Office Preview, Office Studio, Word Document Viewer (official), Spreadsheet (official) |
 | Diagrams | Draw.io, Mermaid Editor, Excalidraw (official) |
 | Safety | Session Check, Purser |
@@ -66,7 +66,7 @@ code review before it goes to analysts.
 
 ## License notes
 
-- **Project Files** has no license at all. Ask before sharing it beyond your own use.
+- **Project Files** (31st pick) was removed on 27 Dec because it has no license and this repo is public.
 - **Needs You Inbox** and **Observability** say MIT in their manifest but ship no LICENSE file.
 - **Draw.io** is Apache-2.0. All others are MIT.
 - The `unitea1992__orca-extensions` folder holds the whole repo; only `plugins/gate-inbox` was checked.

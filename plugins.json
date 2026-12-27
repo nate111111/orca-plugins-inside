@@ -448,31 +448,6 @@
     "code_check": "Opens links in a browser only"
   },
   {
-    "name": "Project Files",
-    "use": "KB review",
-    "repo": "https://github.com/youknowcast/orca-project-file-search",
-    "commit": "24ffe6a064ecca6d530f2596c5dc56b71f6e6a31",
-    "commit_date": "2026-12-08",
-    "folder": "plugins/youknowcast__orca-project-file-search",
-    "id": "project-file-search",
-    "version": "0.2.0",
-    "execution": "trusted-worker",
-    "min_orca": ">=1.4.291",
-    "capabilities": [
-      "workspace:read",
-      "workspace:write",
-      "storage:own"
-    ],
-    "contributes": [
-      "panels"
-    ],
-    "license": "NONE FOUND",
-    "license_file": false,
-    "description": "Pick any local project, search its file names or contents, and open the chosen file in Orca's editor from a bot chat.",
-    "what_it_does_for_us": "Search file names and contents",
-    "code_check": "No network code"
-  },
-  {
     "name": "Git History",
     "use": "KB review",
     "repo": "https://github.com/moseoh/orca-git-history",
